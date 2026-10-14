@@ -1,0 +1,64 @@
+# Measurement-path plausibility and distinguishable NTC faults (firmware 0.1.0 review fixes).
+@gates unlocked
+! TAPS 0 0 0 0
+! ADV 600
+> CGC,1,SYNC
+< CGA,1,OK,NONE
+> CGC,2,ARM
+< CGA,2,OK,NONE
+# Every 8-pin harness unplugged: looks like an empty pack, charge may start ...
+> CGC,3,CHARGE,1
+< CGA,3,OK,PENDING
+! ADV 100
+< CGE,\d+,\d+,CHARGE_START,0,1,1,HOST
+> CGC,4,PING
+< CGA,4,OK,NONE
+! ADV 1000
+> CGC,5,PING
+< CGA,5,OK,NONE
+! ADV 1000
+> CGC,6,PING
+< CGA,6,OK,NONE
+! ADV 1100
+# ... but the pack never rises -> latched trip, everything off.
+< CGE,\d+,\d+,TRIP,0,0,0,CHARGE_NO_RESPONSE
+< CGE,\d+,\d+,CHARGE_STOP,0,1,0,TRIP
+# Harnesses plugged in again; a shorted NTC is a clear sensor fault.
+! CELLS 800 800 800 800
+! NTCRAW 3 0
+! ADV 400
+> CGC,7,RESET
+< CGA,7,OK,NONE
+> CGC,8,ARM
+< CGA,8,OK,NONE
+> CGC,9,CHARGE,1
+< CGA,9,ERR,TEMP_INVALID
+! ADV 1000
+< CGS,\d+,\d+,ARMED,0,0,64,.*
+# Sensor fixed: charge runs; the NTC shorts while charging -> trip.
+! NTC 3 22
+! ADV 200
+> CGC,10,CHARGE,1
+< CGA,10,OK,PENDING
+! ADV 300
+> CGC,11,PING
+< CGA,11,OK,NONE
+! NTCRAW 2 2
+! ADV 200
+< CGE,\d+,\d+,TRIP,0,0,0,TEMP_SENSOR_FAULT
+< CGE,\d+,\d+,CHARGE_STOP,0,1,0,TRIP
+# Recover and charge again; all harnesses fall out mid-charge -> TAP_STEP.
+! NTC 2 22
+! ADV 400
+> CGC,12,RESET
+< CGA,12,OK,NONE
+> CGC,13,ARM
+< CGA,13,OK,NONE
+> CGC,14,CHARGE,1
+< CGA,14,OK,PENDING
+! ADV 300
+> CGC,15,PING
+< CGA,15,OK,NONE
+! TAPS 0 0 0 0
+! ADV 200
+< CGE,\d+,\d+,TRIP,0,0,0,TAP_STEP

@@ -3,12 +3,12 @@ arduino-cli: arduino-cli  Version: 1.5.2-rc.1 Commit: fef6e48df Date: 2026-07-23
 arduino:avr 1.8.8     1.8.8  Arduino AVR Boards
 
 == nano_optiboot (arduino:avr:nano:cpu=atmega328) 
-Sketch uses 19722 bytes (64%) of program storage space. Maximum is 30720 bytes.
-Global variables use 1141 bytes (55%) of dynamic memory, leaving 907 bytes for local variables. Maximum is 2048 bytes.
+Sketch uses 20360 bytes (66%) of program storage space. Maximum is 30720 bytes.
+Global variables use 1159 bytes (56%) of dynamic memory, leaving 889 bytes for local variables. Maximum is 2048 bytes.
 == nano_oldboot (arduino:avr:nano:cpu=atmega328old) 
-Sketch uses 19722 bytes (64%) of program storage space. Maximum is 30720 bytes.
-Global variables use 1141 bytes (55%) of dynamic memory, leaving 907 bytes for local variables. Maximum is 2048 bytes.
+Sketch uses 20360 bytes (66%) of program storage space. Maximum is 30720 bytes.
+Global variables use 1159 bytes (56%) of dynamic memory, leaving 889 bytes for local variables. Maximum is 2048 bytes.
 == nano_bench (arduino:avr:nano:cpu=atmega328) -DCG_BENCH_BUILD=1
-Sketch uses 19724 bytes (64%) of program storage space. Maximum is 30720 bytes.
-Global variables use 1141 bytes (55%) of dynamic memory, leaving 907 bytes for local variables. Maximum is 2048 bytes.
+Sketch uses 20362 bytes (66%) of program storage space. Maximum is 30720 bytes.
+Global variables use 1159 bytes (56%) of dynamic memory, leaving 889 bytes for local variables. Maximum is 2048 bytes.
 OK

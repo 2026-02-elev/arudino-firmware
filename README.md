@@ -25,13 +25,9 @@ firmware/CellGuardNano/
   cg_outputs.*             출력 구동 (595 시프트 순서, 안전 순서)
   cg_protocol.*, cg_crc16.* 프레임/CRC16/명령 파서
   cg_hal.h, cg_hal_avr.*   하드웨어 추상화 (AVR 구현, .init3 조기 안전 핀 설정)
-edge/
-  serial_client.py         Pi/PC 클라이언트: CRC·seq·재전송·파서·INA219 결합 → normalized_sample_v1
-  ina219_driver.py         Pi I²C INA219 드라이버 (별도 모듈, 테스트에서 import 안 함)
-  schemas/                 공통 데이터 계약 (normalized_sample_v1, fault_event_v1)
 tests/
   host/                    펌웨어 로직을 PC 에서 컴파일: 단위시험 + nano_host_sim(시뮬레이터)
-  python/                  넷리스트 대조, 골든 트랜스크립트, 클라이언트/결합 시험
+  python/                  넷리스트 대조, 골든 트랜스크립트(프레임 CRC·필드 검사 포함)
   fixtures/*.transcript    정상·이상 UART 트랜스크립트
 docs/                      hardware_pinmap, safety_states, uart_protocol, calibration_and_bench_checklist,
                            known_limitations, acceptance_status
@@ -57,7 +53,7 @@ tools/build_firmware.sh                              # ARDUINO_CLI=/path/to/ardu
 ```
 
 Arduino IDE: `firmware/CellGuardNano/CellGuardNano.ino` 열기 → 보드 *Arduino Nano*, 프로세서 *ATmega328P* (또는 *Old Bootloader*).
-현재 사용량: Flash 19.7 KB / 30 KB (64%), 전역 RAM 1141 B / 2048 B (55%) — `build_reports/summary.txt`.
+현재 사용량: Flash 20.4 KB / 30 KB (66%), 전역 RAM 1159 B / 2048 B (56%) — `build_reports/summary.txt`.
 
 벤치 빌드(단일 출력 펄스 시험 명령 `BENCH` 활성, 셀/부하 분리 상태 전용):
 
@@ -73,26 +69,22 @@ pip install -r requirements-dev.txt
 tools/run_all_tests.sh
 # 개별 실행
 make -C tests/host test                 # C++ 단위시험 (펌웨어 로직 + 가짜 HAL + 74HC595 모델)
-python3 -m pytest -q tests/python       # 넷리스트 대조 / 트랜스크립트 / Pi 클라이언트
+python3 -m pytest -q tests/python       # 넷리스트 대조 / UART 트랜스크립트
 ```
 
-### 3) 시뮬레이터로 Pi 클라이언트 실행 (SIMULATED DEVICE)
+### 3) 호스트 시뮬레이터 (SIMULATED DEVICE)
 
-```bash
-make -C tests/host sim
-python3 edge/serial_client.py --sim tests/host/build/nano_host_sim monitor --seconds 5
-python3 edge/serial_client.py --sim tests/host/build/nano_host_sim send STATUS
-```
-
-시뮬레이터 출력은 `CGV.flags` bit9(`HOST_SIM_BUILD`) 가 켜져 있고, 클라이언트는 이를 `source="synthetic"` 으로만 기록한다(실측으로 표시 불가).
+`make -C tests/host sim` 으로 만든 `tests/host/build/nano_host_sim` 은 펌웨어 로직을 표준입출력 UART 로 노출한다.
+라즈베리파이 측 제어·수집 프로그램은 **별도 저장소 `2026-02-elev/data-collector`** 에 있으며, 이 시뮬레이터로 통합시험을 한다.
+시뮬레이터 출력은 `CGV.flags` bit9(`HOST_SIM_BUILD`) 가 켜져 있어 수집기가 `source="synthetic"` 으로만 기록한다.
 
 ## 실물 연결 (사람이 감독하는 경우에만)
 
 1. `docs/calibration_and_bench_checklist.md` A–D 를 순서대로 수행·기록.
 2. Pi: 시리얼 콘솔 비활성화 (`raspi-config` → Interface Options → Serial Port: login shell **No**, serial hardware **Yes**), 40핀 리본 1번 방향 확인 후 연결.
 3. 업로드 중에는 Pi UART 를 분리(D0/D1 은 USB 와 공유). USB 와 12V 를 동시에 쓸 때 역급전 절차 확인.
-4. 모니터(액추에이션 없음): `python3 edge/serial_client.py --port /dev/serial0 monitor --seconds 60 --out samples.jsonl --raw-log raw.log`
-5. 액추에이션 명령은 `--i-am-supervising` 없이는 CLI 가 거부한다. 펌웨어도 게이트가 잠겨 있으면 `ERR,HARDWARE_LOCKED`.
+4. 수집·제어는 `data-collector` 의 `cg-collect` (monitor / run / shell). 액추에이션은 `--i-am-supervising` 없이는 수집기가 거부하고,
+   펌웨어도 게이트가 잠겨 있으면 `ERR,HARDWARE_LOCKED`.
 
 ## 주요 설계 결정
 
@@ -105,7 +97,9 @@ python3 edge/serial_client.py --sim tests/host/build/nano_host_sim send STATUS
 | 부팅 | `.init3` 에서 D9 HIGH, D7 HIGH, 나머지 액추에이터 LOW → 595 에 0 래치 후 /OE enable |
 | 하트비트 | ARMED/ACTIVE 에서 새로 실행된 OK 명령만 갱신, 5s → TRIP |
 | 시퀀스 | 중복 seq 는 재실행 없이 동일 ACK, 오래된 seq 는 `OLDSEQ` (OFF/TRIP 은 항상 실행) |
-| 게이트 | MAP / ESR 릴레이 / 팩 릴레이 / MOS / R17 / 열보호 — 컴파일 타임, UART 로 변경 불가 |
+| 게이트 | MAP / ESR 릴레이 / 팩 릴레이 / MOS / R17 / 열보호 — 컴파일 타임, UART 로 변경 불가. 충방전은 MAP(하네스·탭 경로)까지 요구 |
+| 측정 경로 감시 | 충전 응답 없음(`CHARGE_NO_RESPONSE`), 탭 급락(`TAP_STEP`), 탭 역전 → TRIP |
+| NTC 이상 | 단락/범위 밖 = 출력 거부·TRIP(`TEMP_SENSOR_FAULT`). 포화(저온=단선)는 히터만 차단 |
 | 메모리 | 동적 할당·`String` 미사용, 문자열 PROGMEM, 이벤트 큐 12개 |
 
 ## 문서

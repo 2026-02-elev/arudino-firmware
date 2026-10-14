@@ -9,14 +9,14 @@ Transcript lines:
   >raw <bytes>        bytes sent verbatim (+ newline)
   < <regex>           some later payload must fully match (cursor moves past it)
   <! <regex>          no payload after the cursor may match
-Every frame the simulator emits must pass the Pi parser (CRC, length, field count).
+Every frame the simulator emits must pass the frame check (CRC, length, field count, types).
 """
 import re
 from pathlib import Path
 
 import pytest
 
-from serial_client import SimTransport, decode_line, parse_message
+from frames import Sim, check_frame
 
 FIXTURES = sorted((Path(__file__).resolve().parents[1] / "fixtures").glob("*.transcript"))
 
@@ -24,20 +24,17 @@ FIXTURES = sorted((Path(__file__).resolve().parents[1] / "fixtures").glob("*.tra
 def run_transcript(path: Path, sim_path: str) -> None:
     lines = path.read_text().splitlines()
     header = {k: v for k, v in (l[1:].split(None, 1) for l in lines if l.startswith("@"))}
-    sim = SimTransport(sim_path, gates=header.get("gates", "locked"), reset=header.get("reset", "por"))
+    sim = Sim(sim_path, gates=header.get("gates", "locked"), reset=header.get("reset", "por"))
     payloads = []
 
     def ingest(frames):
         for raw in frames:
             if not raw.startswith("$"):
                 continue
-            assert len(raw) + 1 <= 192, raw
-            payload = decode_line(raw)
-            parse_message(payload)  # strict field count / type check
-            payloads.append(payload)
+            payloads.append(check_frame(raw))
 
     try:
-        ingest(sim.read_lines(0))  # boot output
+        ingest(sim.boot)
         cursor = 0
         for n, line in enumerate(lines, 1):
             where = f"{path.name}:{n}: {line}"
@@ -45,13 +42,10 @@ def run_transcript(path: Path, sim_path: str) -> None:
                 continue
             if line.startswith("! "):
                 ingest(sim.control(line[2:]))
-                sim._pending.clear()
             elif line.startswith(">raw "):
                 ingest(sim.control("TXRAW " + line[5:]))
-                sim._pending.clear()
             elif line.startswith("> "):
                 ingest(sim.control("TX " + line[2:]))
-                sim._pending.clear()
             elif line.startswith("<! "):
                 pat = re.compile(line[3:])
                 bad = [p for p in payloads[cursor:] if pat.fullmatch(p)]

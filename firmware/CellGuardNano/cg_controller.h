@@ -40,6 +40,9 @@ enum TripCode : uint8_t {
   TRIP_BROWNOUT_RESET = 10,
   TRIP_STALE_SAMPLE = 11,
   TRIP_INTERNAL = 12,
+  TRIP_CHARGE_NO_RESPONSE = 13,  // pack did not rise after charge start (tap path open?)
+  TRIP_TAP_STEP = 14,            // a tap fell abruptly while charging (harness lost?)
+  TRIP_TEMP_SENSOR_FAULT = 15,   // NTC short / invalid while an actuator is on
 };
 
 // MCUSR bits as reported in CGS.resetFlags.
@@ -64,7 +67,9 @@ struct Gates {
   bool benchBuild;
   bool hostSimBuild;
 
-  bool powerUnlocked() const { return packRelayVerified && powerMosVerified && r17Verified; }
+  // Charging is only allowed when the voltage measurement path of every cell
+  // (8-pin harness -> 47k/43k tap) is verified, too: an unconnected tap reads 0 V.
+  bool powerUnlocked() const { return mapVerified && packRelayVerified && powerMosVerified && r17Verified; }
   bool esrUnlocked() const { return mapVerified && esrRelayVerified; }
   bool leakUnlocked() const { return mapVerified; }
   bool heatUnlocked() const { return mapVerified && thermalProtectionVerified; }
@@ -134,6 +139,8 @@ class Controller {
   void runTimers(uint32_t now);
   void finishSelfTest();
   bool resetConditionsOk() const;
+  bool tempSensorFault() const;  // a distinguishable NTC fault (short / invalid) on any cell
+  bool actuatorsOn() const { return powerDir_ != DIR_NONE || o_.esrMask || o_.leakMask || o_.heat[0] || o_.heat[1] || o_.heat[2] || o_.heat[3]; }
 
   // Outputs
   void allOff(PStr reason);
@@ -190,6 +197,10 @@ class Controller {
   uint32_t powerPhaseMs_;
   uint32_t lastPowerOffMs_;
   uint32_t chargeStartMs_;
+  int16_t chargeStartPackMv_;
+  bool chargeResponseOk_;
+  int16_t prevTapMv_[CELL_COUNT];
+  bool prevTapValid_;
   uint32_t dischargeStartMs_;
   uint32_t esrStartMs_[CELL_COUNT];
   uint32_t leakStartMs_[CELL_COUNT];

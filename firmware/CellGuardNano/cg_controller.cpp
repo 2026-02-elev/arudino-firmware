@@ -74,6 +74,9 @@ PStr tripName(uint8_t code) {
     case TRIP_BROWNOUT_RESET: return PSTR("BROWNOUT_RESET");
     case TRIP_STALE_SAMPLE: return PSTR("STALE_SAMPLE");
     case TRIP_INTERNAL: return PSTR("INTERNAL");
+    case TRIP_CHARGE_NO_RESPONSE: return PSTR("CHARGE_NO_RESPONSE");
+    case TRIP_TAP_STEP: return PSTR("TAP_STEP");
+    case TRIP_TEMP_SENSOR_FAULT: return PSTR("TEMP_SENSOR_FAULT");
   }
   return PSTR("UNKNOWN");
 }
@@ -110,6 +113,10 @@ Controller::Controller(Hal& hal, const Gates& gates, const Calibration& cal)
   lastPowerDir_ = DIR_NONE;
   powerOffValid_ = false;
   powerPhaseMs_ = lastPowerOffMs_ = chargeStartMs_ = dischargeStartMs_ = benchStartMs_ = 0;
+  chargeStartPackMv_ = 0;
+  chargeResponseOk_ = false;
+  for (uint8_t i = 0; i < CELL_COUNT; i++) prevTapMv_[i] = 0;
+  prevTapValid_ = false;
   for (uint8_t i = 0; i < CELL_COUNT; i++) esrStartMs_[i] = leakStartMs_[i] = heatStartMs_[i] = 0;
   now_ = 0;
   lastSampleMs_ = 0;
@@ -205,6 +212,14 @@ void Controller::acquire(uint32_t now) {
 void Controller::evaluateSafety() {
   if (state_ == ST_BOOT_SAFE || state_ == ST_SELF_TEST) return;
   const bool arefOk = (m_.vq & VQ_AREF_INVALID) == 0;
+  // Previous taps for the step check; refreshed every sample.
+  const bool hadPrev = prevTapValid_;
+  int16_t prevTap[CELL_COUNT];
+  for (uint8_t i = 0; i < CELL_COUNT; i++) {
+    prevTap[i] = prevTapMv_[i];
+    prevTapMv_[i] = m_.tapMv[i];
+  }
+  prevTapValid_ = arefOk;
 
   if (state_ != ST_TRIPPED) {
     if (!arefOk) {
@@ -228,6 +243,27 @@ void Controller::evaluateSafety() {
           tripNow(TRIP_OVER_TEMP);
           break;
         }
+      }
+    }
+    // A distinguishable NTC fault (short / out of range) while anything is
+    // energised. Saturation (cold OR open) cannot be distinguished and is
+    // handled by blocking the heaters only - see docs/known_limitations.md.
+    if (state_ != ST_TRIPPED && actuatorsOn() && tempSensorFault()) tripNow(TRIP_TEMP_SENSOR_FAULT);
+    // Measurement path plausibility while charging: a lost 8-pin harness or
+    // tap divider reads ~0 V and the 4.80 V stop would never be reached.
+    if (state_ != ST_TRIPPED && o_.charge && hadPrev && arefOk) {
+      for (uint8_t i = 0; i < CELL_COUNT; i++) {
+        if (prevTap[i] - m_.tapMv[i] > cfg::TAP_STEP_DROP_MV) {
+          tripNow(TRIP_TAP_STEP);
+          break;
+        }
+      }
+    }
+    if (state_ != ST_TRIPPED && o_.charge && !chargeResponseOk_) {
+      if (m_.packMv() - chargeStartPackMv_ >= cfg::CHARGE_RESPONSE_MIN_RISE_MV) {
+        chargeResponseOk_ = true;
+      } else if (now_ - chargeStartMs_ >= cfg::CHARGE_RESPONSE_WINDOW_MS) {
+        tripNow(TRIP_CHARGE_NO_RESPONSE);
       }
     }
   }
@@ -261,6 +297,16 @@ void Controller::evaluateSafety() {
   }
 }
 
+bool Controller::tempSensorFault() const {
+  // Without a sample or with a bad AREF every channel is invalid anyway; that is
+  // reported (and handled) as MEAS_INVALID / AREF_INVALID, not as an NTC fault.
+  if (!m_.present || (m_.vq & (VQ_AREF_INVALID | VQ_STALE))) return false;
+  for (uint8_t i = 0; i < CELL_COUNT; i++) {
+    if (m_.tempQ[i] == TQ_SHORT_OR_LOW || m_.tempQ[i] == TQ_ADC_INVALID) return true;
+  }
+  return false;
+}
+
 bool Controller::resetConditionsOk() const {
   if (!m_.voltageOk()) return false;
   if (m_.packMv() >= cfg::PACK_TRIP_MV) return false;
@@ -283,6 +329,8 @@ void Controller::runTimers(uint32_t now) {
     if (powerDir_ == DIR_CHARGE) {
       o_.charge = 1;
       chargeStartMs_ = now;
+      chargeStartPackMv_ = m_.packMv();
+      chargeResponseOk_ = chargeStartPackMv_ >= cfg::CHARGE_RESPONSE_BELOW_MV;
       queueEvent(PSTR("CHARGE_START"), 0, 1, 1, PSTR("HOST"));
     } else if (powerDir_ == DIR_DISCHARGE) {
       o_.discharge = 1;
@@ -550,6 +598,7 @@ Controller::Result Controller::checkActuationAllowed(bool gateOpen) const {
   else if (!armed_) r.text = PSTR("NOT_ARMED");
   else if (!gateOpen) r.text = PSTR("HARDWARE_LOCKED");
   else if (!m_.voltageOk()) r.text = PSTR("MEAS_INVALID");
+  else if (tempSensorFault()) r.text = PSTR("TEMP_INVALID");
   else r.ok = true;
   return r;
 }
@@ -769,6 +818,7 @@ void Controller::sendCgs() {
   if (!gates_.heatUnlocked()) lockMask |= 1u << 3;
   if (!m_.voltageOk()) lockMask |= 1u << 4;
   if (!synced_) lockMask |= 1u << 5;
+  if (tempSensorFault()) lockMask |= 1u << 6;
   uint32_t hbAge = 999999UL;
   if (hbValid_ && now_ - lastHeartbeatMs_ < hbAge) hbAge = now_ - lastHeartbeatMs_;
 

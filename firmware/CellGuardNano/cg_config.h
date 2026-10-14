@@ -47,6 +47,12 @@ static const int16_t CELL_TRIP_MV = 1700;
 static const int16_t CELL_DISCHARGE_STOP_MV = 350;
 static const int16_t TAP_INVERSION_TOL_MV = 50;
 static const int16_t PACK_NEAR_ZERO_MV = 50;
+// Measurement-path plausibility while charging (detects a disconnected 8-pin
+// harness / tap divider, which reads ~0 V and would never reach the stop limit).
+static const int16_t CHARGE_RESPONSE_BELOW_MV = 1000;   // check only when the pack starts below this
+static const int16_t CHARGE_RESPONSE_MIN_RISE_MV = 100; // required rise ... (ideal 22R/1.25F: ~350 mV in 2 s from 0 V)
+static const uint16_t CHARGE_RESPONSE_WINDOW_MS = 3000; // ... within this time after the MOSFET turned on
+static const int16_t TAP_STEP_DROP_MV = 300;            // any tap falling more than this between samples while charging
 
 // ---- Temperature limits (centi-degC, only applied to VALID readings) ----
 static const int16_t HEAT_SOFT_OFF_CC = 5200;

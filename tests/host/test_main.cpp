@@ -882,6 +882,143 @@ TEST(bench_build_single_channel_pulse) {
   CHECK(r.lastOf("CGV,").find(",256") != std::string::npos);
 }
 
+// ---- Measurement-path plausibility (harness) / temperature sensor faults --------------
+
+TEST(charge_requires_harness_map_verification) {
+  cg::Gates g = unlockedGates();
+  g.mapVerified = false;  // relay, MOS and R17 verified, harness pairing not
+  CHECK(!g.powerUnlocked());
+  Rig r(g);
+  r.setCells(300, 300, 300, 300);
+  r.advance(500);
+  // Every actuator class now depends on the harness map -> nothing is unlocked.
+  CHECK_EQ(r.ctl->state(), cg::ST_LOCKED);
+  r.cmd("CGC,1,SYNC");
+  CHECK_EQ(r.cmd("CGC,2,ARM"), "CGA,2,ERR,HARDWARE_LOCKED");
+  CHECK_EQ(r.cmd("CGC,3,CHARGE,1"), "CGA,3,ERR,NOT_ARMED");
+  CHECK(!r.relayOn());
+  CHECK_EQ(fieldOf(r.cmd("CGC,4,STATUS").empty() ? "" : r.lastOf("CGS,"), 6), "15");
+}
+
+TEST(charge_with_disconnected_harness_trips_no_response) {
+  Rig r(unlockedGates());
+  r.setTaps(0, 0, 0, 0);  // every 8-pin harness unplugged: 43k pull-downs read 0 V
+  r.advance(500);
+  r.syncArm(1);
+  CHECK_EQ(r.cmd("CGC,3,CHARGE,1"), "CGA,3,OK,PENDING");  // an empty pack looks the same
+  r.advance(100);
+  CHECK(r.chargeOn());
+  size_t m = r.mark();
+  for (int i = 0; i < 3; i++) {
+    r.advance(1000);
+    r.cmd("CGC," + std::to_string(4 + i) + ",PING");
+  }
+  CHECK_EQ(r.ctl->trip(), cg::TRIP_CHARGE_NO_RESPONSE);
+  CHECK(r.hasEvent(m, "TRIP", "CHARGE_NO_RESPONSE"));
+  CHECK(!r.chargeOn());
+  CHECK(!r.relayOn());
+}
+
+TEST(empty_pack_that_responds_keeps_charging) {
+  Rig r(unlockedGates());
+  r.setTaps(0, 0, 0, 0);
+  r.advance(500);
+  r.syncArm(1);
+  r.cmd("CGC,3,CHARGE,1");
+  r.advance(100);
+  r.advance(1000);
+  r.cmd("CGC,4,PING");
+  r.setCells(60, 60, 60, 60);  // +240 mV pack within the window
+  r.advance(1000);
+  r.cmd("CGC,5,PING");
+  r.advance(2000);
+  r.cmd("CGC,6,PING");
+  CHECK(r.chargeOn());
+  CHECK_EQ(r.ctl->trip(), 0);
+}
+
+TEST(top_harness_unplugged_refuses_charge) {
+  Rig r(unlockedGates());
+  r.setTaps(600, 1200, 1800, 0);  // H1_1 (top tap) disconnected -> tap inversion
+  r.advance(500);
+  CHECK_EQ(r.ctl->state(), cg::ST_LOCKED);
+  r.cmd("CGC,1,SYNC");
+  CHECK_EQ(r.cmd("CGC,2,ARM"), "CGA,2,ERR,MEAS_INVALID");
+}
+
+TEST(harness_lost_while_charging_trips) {
+  Rig r(unlockedGates());
+  r.setCells(800, 800, 800, 800);
+  r.advance(500);
+  r.syncArm(1);
+  r.cmd("CGC,3,CHARGE,1");
+  r.advance(300);
+  CHECK(r.chargeOn());
+  size_t m = r.mark();
+  r.setTaps(0, 0, 0, 0);  // all harnesses fall out at once: no inversion, only a step
+  r.advance(200);
+  CHECK_EQ(r.ctl->trip(), cg::TRIP_TAP_STEP);
+  CHECK(r.hasEvent(m, "CHARGE_STOP", "TRIP"));
+  CHECK(!r.chargeOn());
+}
+
+TEST(normal_charge_ramp_is_not_a_step) {
+  Rig r(unlockedGates());
+  r.setCells(800, 800, 800, 800);
+  r.advance(500);
+  int s = r.syncArm(1);
+  r.cmd("CGC," + std::to_string(s++) + ",CHARGE,1");
+  for (int k = 0; k < 20; k++) {  // rising pack, ESR insertion/removal steps of ~0.1 V
+    double c = 800 + 20 * k - ((k % 5 == 0) ? 25 : 0);
+    r.setCells(c, c, c, c);
+    r.advance(200);
+    if (k % 4 == 0) r.cmd("CGC," + std::to_string(s++) + ",PING");
+  }
+  CHECK(r.chargeOn());
+  CHECK_EQ(r.ctl->trip(), 0);
+}
+
+TEST(ntc_short_blocks_and_trips_actuators) {
+  Rig r(unlockedGates());
+  r.setCells(800, 800, 800, 800);
+  r.setNtcRaw(3, 0);  // cell3 NTC shorted: clearly a sensor fault
+  r.advance(500);
+  r.syncArm(1);
+  CHECK_EQ(r.cmd("CGC,3,CHARGE,1"), "CGA,3,ERR,TEMP_INVALID");
+  CHECK_EQ(r.cmd("CGC,4,ESR,1,1"), "CGA,4,ERR,TEMP_INVALID");
+  r.advance(1000);
+  CHECK_EQ(fieldOf(r.lastOf("CGS,"), 6), "64");  // lockMask bit6 TEMP_SENSOR_FAULT
+  r.setNtcC(3, 22.0);
+  r.advance(200);
+  CHECK_EQ(r.cmd("CGC,5,CHARGE,1"), "CGA,5,OK,PENDING");
+  r.advance(100);
+  CHECK(r.chargeOn());
+  // A saturated reading (cold OR open) does not stop charging: indistinguishable.
+  r.setNtcRaw(1, 1023);
+  r.advance(200);
+  CHECK(r.chargeOn());
+  // A short during charging does.
+  size_t m = r.mark();
+  r.setNtcRaw(2, 2);
+  r.advance(200);
+  CHECK_EQ(r.ctl->trip(), cg::TRIP_TEMP_SENSOR_FAULT);
+  CHECK(r.hasEvent(m, "TRIP", "TEMP_SENSOR_FAULT"));
+  CHECK(!r.chargeOn());
+}
+
+TEST(ntc_out_of_range_during_discharge_trips) {
+  Rig r(unlockedGates());
+  r.advance(500);
+  r.syncArm(1);
+  r.cmd("CGC,3,DISCHARGE,1");
+  r.advance(100);
+  CHECK(r.dischargeOn());
+  r.setNtcRaw(4, 6);  // converts to > 150 C: ADC_INVALID
+  r.advance(200);
+  CHECK_EQ(r.ctl->trip(), cg::TRIP_TEMP_SENSOR_FAULT);
+  CHECK(!r.dischargeOn());
+}
+
 int main(int argc, char** argv) {
   const char* filter = argc > 1 ? argv[1] : nullptr;
   int run = 0;

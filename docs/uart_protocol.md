@@ -3,7 +3,7 @@
 - 문서 ID: CG-UART-1.0 (펌웨어 `0.1.0`, `PROTOCOL_VERSION = "1.0"`)
 - 작성/구현: Yongho Ahn <nanhosoft@gmail.com>
 - 근거: `CellGuard_신규에이전트용_독립_펌웨어_전체명세서_20261014.md` §11 (이 문서는 그 명세의 **구체화**이며, 이전 펌웨어 버전과의 호환을 목표로 하지 않는다)
-- 기준 구현: `firmware/CellGuardNano/cg_protocol.*`, `cg_controller.*`, 호스트 측 `edge/serial_client.py`
+- 기준 구현: `firmware/CellGuardNano/cg_protocol.*`, `cg_controller.*`. Pi 측 구현은 별도 저장소 `2026-02-elev/data-collector` (`cg_collector/protocol.py`)
 
 > **ACK(`CGA,…,OK`)는 "명령을 수락했다"는 뜻일 뿐, 물리적 출력·접점·전류가 실제로 바뀌었다는 증거가 아니다.**
 > CGT/CGS/CGE의 `charge`, `discharge`, `relay`, `esrMask`, `leakMask`, `heat*` 값은 모두 **Nano가 명령한 GPIO 상태**이며,
@@ -104,7 +104,7 @@ CGA,<seq>,ERR,<reason>
 | `DEADTIME` | 반대 방향 정지 후 dead-time 미경과 |
 | `LIMIT` | 이미 정지/보호 임계 도달 (예: 팩 ≥4.80V 에서 CHARGE) |
 | `CONCURRENCY` | 동시 고장 주입 수 / PWM 상한 초과 |
-| `TEMP_INVALID` | 해당 셀 온도 품질이 VALID 아님 (NTC 포화/단선 구분 불가) |
+| `TEMP_INVALID` | HEAT: 해당 셀 온도 품질이 VALID 아님 (NTC 포화/단선 구분 불가). CHARGE/DISCHARGE/ESR/LEAK/HEAT: 임의 셀에 구별 가능한 NTC 이상(`SHORT_OR_LOW`/`ADC_INVALID`) |
 | `RESET_BLOCKED` | RESET 해제 조건 미충족 |
 
 ### 4.2 `CGT` — 1Hz 텔레메트리 (23 필드, 고정)
@@ -145,7 +145,7 @@ CGS,seq,millis,state,trip,relay,lockMask,hbAge_ms,lastCmdSeq,rxOk,rxCrcErr,rxFor
 | 3 | `state` | `BOOT_SAFE`/`SELF_TEST`/`LOCKED`/`READY`/`ARMED`/`ACTIVE`/`TRIPPED` |
 | 4 | `trip` | trip code |
 | 5 | `relay` | 팩 릴레이(RLY2, D8) 코일 **명령** 0/1. 접점 상태 아님 |
-| 6 | `lockMask` | bit0 `POWER_LOCKED`, bit1 `ESR_LOCKED`, bit2 `LEAK_LOCKED`, bit3 `HEAT_LOCKED`, bit4 `MEAS_INVALID`, bit5 `NOSYNC` |
+| 6 | `lockMask` | bit0 `POWER_LOCKED`, bit1 `ESR_LOCKED`, bit2 `LEAK_LOCKED`, bit3 `HEAT_LOCKED`, bit4 `MEAS_INVALID`, bit5 `NOSYNC`, bit6 `TEMP_SENSOR_FAULT` (유효 샘플에서 NTC 단락/범위 밖) |
 | 7 | `hbAge_ms` | 마지막 유효 하트비트 이후 경과(ms, 최대 999999). 없으면 999999 |
 | 8 | `lastCmdSeq` | 마지막 실행 seq, 없으면 -1 |
 | 9–12 | `rxOk,rxCrcErr,rxFormatErr,rxOverflow` | 수신 카운터 (uint16 wrap) |
@@ -280,6 +280,9 @@ CGK,seq,calSource,calId,aref_mV,v5_mV,gain0_ppm,gain1_ppm,gain2_ppm,gain3_ppm,of
 | 10 | `BROWNOUT_RESET` | 브라운아웃 리셋 후 부팅 |
 | 11 | `STALE_SAMPLE` | 샘플 루프 정지/지연 (ARMED/ACTIVE) |
 | 12 | `INTERNAL` | 내부 불변식 위반 (예: 충방전 동시 명령 감지) |
+| 13 | `CHARGE_NO_RESPONSE` | 팩 < 1.0V 에서 충전 시작 후 3s 안에 팩이 100mV 이상 오르지 않음 (8핀 하네스/탭 분압 개방 의심) |
+| 14 | `TAP_STEP` | 충전 중 임의 탭이 한 샘플(200ms) 사이 300mV 넘게 하강 (하네스 이탈 의심) |
+| 15 | `TEMP_SENSOR_FAULT` | 출력이 하나라도 켜진 동안 임의 셀 NTC 가 `SHORT_OR_LOW`/`ADC_INVALID` |
 
 `RESET` 해제 조건: 측정 품질 오류 비트 없음, 팩 < 5.05V, 모든 셀 < 1.70V, VALID 온도는 모두 < 45°C.
 
@@ -302,4 +305,4 @@ UART 의 `esrMask/leakMask` 는 위 **논리 셀 비트**이다. 물리 595 비�
 
 ## 9. 예시 (CRC 는 실제 계산값)
 
-예시 프레임과 기대 응답은 `tests/fixtures/*.transcript` 의 골든 트랜스크립트에 있으며, `tests/host` 시뮬레이터와 `edge/serial_client.py` 테스트가 동일한 파일로 검증한다.
+예시 프레임과 기대 응답은 `tests/fixtures/*.transcript` 의 골든 트랜스크립트에 있으며, `tests/host` 시뮬레이터로 검증한다. Pi 수집기(`data-collector`)는 같은 시뮬레이터에 대해 통합시험을 수행한다.

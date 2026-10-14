@@ -43,6 +43,9 @@ TRIPPED : 모든 출력 OFF + 원인 코드 래치. 조건 정상 + 명시적 RE
 | 4 | 임의 셀(유효) ≥ 1.70V | 전부 | TRIP `CELL_OV` |
 | 5 | 탭 역전 `tap[i] < tap[i-1] − 50mV` | ARMED/ACTIVE | TRIP `TAP_INVERSION` (READY 에서는 LOCKED) |
 | 6 | VALID 온도 ≥ 60°C | 전부 | TRIP `OVER_TEMP` |
+| 6a | 출력 ON 중 임의 셀 NTC `SHORT_OR_LOW`/`ADC_INVALID` (구별 가능한 센서 이상) | ACTIVE | TRIP `TEMP_SENSOR_FAULT` |
+| 6b | 충전 중 임의 탭이 200ms 사이 300mV 초과 하강 | ACTIVE(충전) | TRIP `TAP_STEP` |
+| 6c | 팩 < 1.0V 에서 충전 시작 후 3s 안에 +100mV 미만 | ACTIVE(충전) | TRIP `CHARGE_NO_RESPONSE` |
 | 7 | 충전 중 팩 ≥ 4.80V | ACTIVE | 충전 정지 `PACK_LIMIT`, 재개 없음 |
 | 8 | 충전 중 임의 셀 ≥ 1.60V | ACTIVE | 충전 정지 `CELL_LIMIT` |
 | 9 | 방전 중 임의 셀 ≤ 0.35V | ACTIVE | 방전 정지 `CELL_UNDERVOLTAGE` |
@@ -66,17 +69,35 @@ TRIPPED : 모든 출력 OFF + 원인 코드 래치. 조건 정상 + 명시적 RE
 
 | 출력 | 켜기 조건 | 추가 제약 |
 |---|---|---|
-| CHARGE | ARMED, `POWER` 게이트(팩 릴레이+MOS+R17 검증), 측정 유효, 팩 < 4.80V, 셀 < 1.60V | DISCHARGE/BENCH 와 배타, 방향 전환 dead-time 200ms |
-| DISCHARGE | ARMED, `POWER` 게이트, 측정 유효, 모든 셀 > 0.35V | CHARGE 와 배타, dead-time 200ms |
+| CHARGE | ARMED, `POWER` 게이트(**하네스 매핑**+팩 릴레이+MOS+R17 검증), 측정 유효, 구별 가능한 NTC 이상 없음, 팩 < 4.80V, 셀 < 1.60V | DISCHARGE/BENCH 와 배타, 방향 전환 dead-time 200ms, 응답·탭 급락 감시 |
+| DISCHARGE | ARMED, `POWER` 게이트, 측정 유효, 구별 가능한 NTC 이상 없음, 모든 셀 > 0.35V | CHARGE 와 배타, dead-time 200ms |
 | 팩 릴레이 | CHARGE/DISCHARGE 시퀀서만 제어 | 릴레이 ON → 50ms 후 MOS ON / MOS OFF → 50ms 후 릴레이 OFF |
-| ESR | ARMED, `MAP` + `ESR_RELAY` 게이트, 측정 유효 | 셀별 600s |
-| LEAK | ARMED, `MAP` 게이트, 측정 유효 | 동시 최대 2셀, 셀별 1800s |
+| ESR | ARMED, `MAP` + `ESR_RELAY` 게이트, 측정 유효, 구별 가능한 NTC 이상 없음 | 셀별 600s |
+| LEAK | ARMED, `MAP` 게이트, 측정 유효, 구별 가능한 NTC 이상 없음 | 동시 최대 2셀, 셀별 1800s |
 | HEAT | ARMED, `MAP` + `THERMAL_PROTECTION` 게이트, 측정 유효, 해당 셀 온도 VALID 이고 < 52°C | 동시 1셀, PWM ≤ 128, 300s, PWM 변경은 시간 연장 안 함 |
 | BENCH | 벤치 빌드 전용, ARMED, 다른 출력 모두 OFF | 단일 채널, 5s 펄스 |
 
 - 끄는 방향의 명령(`CHARGE,0`, `ESR,n,0`, `HEAT,n,0` …)은 게이트·상태와 무관하게 항상 수락.
 - 출력 갱신 순서: 끄는 전력 출력 → 릴레이/595/히터 → 켜는 전력 출력. 매 상태 변경과 trip 시 595 를 다시 0 으로 쓴다.
 - `charge/discharge/relay/esrMask/leakMask/heat` 보고값은 **명령값**이다. 물리 피드백 회로가 없으므로 "명령상 OPEN = 물리적 OPEN" 으로 취급하지 않는다.
+
+## 3a. 측정 경로(하네스) 검증과 충전
+
+8핀 하네스나 47k/43k 탭 분압이 끊기면 43k 풀다운 때문에 해당 탭은 **0V 로 읽힌다**. 충전 정지 조건(4.80V/1.60V)은 영원히 오지 않으므로 다음을 모두 적용한다.
+
+1. **게이트:** `POWER` 게이트는 `CG_HW_MAP_VERIFIED`(셀별 2핀·8핀 하네스 및 탭 경로 검증)를 포함한다. 하네스 미검증이면 모든 액추에이터가 잠겨 ARM 자체가 거부된다.
+2. **부분 이탈:** 최상단(H1_1)·중간 탭이 빠지면 탭 역전 → ARM/충전 거부(`MEAS_INVALID`), ARMED 중이면 TRIP. 최하단(H_1)이 빠지면 cell2 가 두 셀 합으로 보여 1.60V 정지가 **일찍** 일어난다(안전 방향).
+3. **전체 이탈(시작 전):** 모든 탭 0V 는 빈 팩과 구분되지 않는다(`PACK_NEAR_ZERO` 경고). 충전은 시작되지만 팩 < 1.0V 에서 시작하면 3s 안에 +100mV 응답이 없을 때 `CHARGE_NO_RESPONSE` 로 래치. (이상 22Ω/1.25F 기준 0V→2s ≈ +350mV; R17 실장값·ESR 에 따라 실측 확인 필요)
+4. **충전 중 이탈:** 임의 탭 300mV/200ms 초과 하강 → `TAP_STEP`. (정상 충전은 상승, ESR 삽입·해제 계단은 약 0.1V)
+5. **남는 위험:** 분압 상단 저항만 고저항으로 열화하는 등 서서히 낮게 읽히는 고장은 검출 못 한다 → 독립 하드웨어 과전압 차단 필요 (`known_limitations.md` #19).
+
+## 3b. 온도센서 이상
+
+| 판정 | 원인 | 처리 |
+|---|---|---|
+| `SATURATED_OR_OPEN` (raw ≥ 1020) | 약 25°C 이하 정상 **또는** NTC 단선 — 구별 불가 | 히터만 금지/정지. 충방전·ESR·LEAK 는 계속 (차단 근거 없음) → 단선 시 과열 보호는 **독립 하드웨어**가 담당해야 함 |
+| `SHORT_OR_LOW` (raw ≤ 5) | NTC 단락 또는 TEMP_OUT 접지 | 구별 가능한 이상: 새 출력 거부(`TEMP_INVALID`), 출력 ON 중이면 TRIP `TEMP_SENSOR_FAULT` |
+| `ADC_INVALID` (환산값 범위 밖) | 비정상 값 | 위와 동일 |
 
 ## 4. 측정 유효성
 
@@ -104,11 +125,15 @@ TRIPPED : 모든 출력 OFF + 원인 코드 래치. 조건 정상 + 명시적 RE
 | `over_temperature_trip_only_for_valid_readings` | 포화는 고온 아님, 61°C trip, 46°C RESET 차단, 40°C 허용 |
 | `aref_failure_locks_or_trips` | READY→LOCKED, ARMED→TRIP |
 | `tap_inversion_while_armed_trips` | 음수 셀 → TRIP |
+| `charge_requires_harness_map_verification` | 하네스 미검증 → 충전 포함 전 출력 잠금 |
+| `charge_with_disconnected_harness_trips_no_response` / `empty_pack_that_responds_keeps_charging` | 전 탭 0V 충전 → 3s 후 TRIP / 실제 빈 팩은 계속 |
+| `top_harness_unplugged_refuses_charge` / `harness_lost_while_charging_trips` / `normal_charge_ramp_is_not_a_step` | 부분 이탈 거부, 충전 중 이탈 TRIP, 정상 상승·ESR 계단은 오검출 없음 |
+| `ntc_short_blocks_and_trips_actuators` / `ntc_out_of_range_during_discharge_trips` | NTC 단락 → 거부/TRIP, 포화는 충전 유지 |
 | `watchdog_reset_boots_tripped` / `stalled_loop_trips_when_armed` | 리셋/루프 정지 처리 |
 
 ## 6. 현재 회로가 해결하지 못하는 안전 위험 (요약 — 상세는 `known_limitations.md`)
 
-1. **NTC 저온 포화 = 단선**: 히터 과열을 펌웨어가 확실히 감지할 수 없다 → HEAT 는 기본 잠금, 별도 독립 과열 차단이 필수.
+1. **NTC 저온 포화 = 단선**: 히터 과열과 충전 중 셀 과열을 펌웨어가 확실히 감지할 수 없다 → HEAT 는 기본 잠금, 단선은 충전 차단 근거가 되지 못함, 별도 독립 과열 차단이 필수.
 2. **부팅 전·부트로더 구간**: 핀은 외부 풀업/풀다운 저항에만 의존. 595 는 리셋 핀이 없어 /OE 풀업에 의존.
 3. **릴레이 접점·MOSFET 상태 피드백 없음**: 명령과 실제가 달라도 펌웨어는 모른다. MOSFET 단락 고장 시 소프트웨어 보호 무력.
 4. **팩 전류 미측정(Nano)**: 과전류 보호는 R17/R21·퓨즈·전원 장치에만 의존.

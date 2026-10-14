@@ -36,8 +36,9 @@
 | B-5c | RLY1×4 무전원/코일 ON: 5↔3, 5↔2 | 저항 | **미확정**. 펌웨어는 "코일 ON = R1 삽입" 만 허용 | | ☐ |
 | B-6 | R17_1, R21_1, PCB1 R1/R2/R3/R5 ×4 | 저항(부품 분리 또는 4선) | R17 22Ω(의도)/10Ω(넷), R21 10Ω, R1 0.47Ω, R2 1k, R3 220Ω, R5 47Ω | | ☐ |
 | B-7 | INA219 모듈: I²C 4선(H9) + VIN+/VIN− 직렬(H4) | 도통/라벨 | H4.1=팩/릴레이 쪽, H4.2=저항 쪽. 션트값 기록 | | ☐ |
+| B-8 | 하네스 이탈 모의: 충전 중(셀 대신 탭 지그) 8핀 1개 분리 / 전부 분리 | CGE | 탭 역전 또는 `TAP_STEP`/`CHARGE_NO_RESPONSE` TRIP | | ☐ |
 
-→ B-4 PASS: `CG_HW_MAP_VERIFIED 1`. B-5a/b PASS(코일 ON=연결): `CG_HW_PACK_RELAY_VERIFIED 1`. B-5c PASS(코일 ON=삽입): `CG_HW_ESR_RELAY_VERIFIED 1`. B-6 R17 기록: `CG_HW_R17_VERIFIED 1`. B-7: `CG_HW_INA219_DECLARED 1` + Pi `Ina219(shunt_ohm, sign)`.
+→ B-4 + C-5 PASS (셀별 탭 경로까지 확인): `CG_HW_MAP_VERIFIED 1` — **충방전 게이트에도 포함된다**. B-5a/b PASS(코일 ON=연결): `CG_HW_PACK_RELAY_VERIFIED 1`. B-5c PASS(코일 ON=삽입): `CG_HW_ESR_RELAY_VERIFIED 1`. B-6 R17 기록: `CG_HW_R17_VERIFIED 1`. B-7: `CG_HW_INA219_DECLARED 1` + Pi 수집기 `cg-collect --ina219 --shunt-ohm <실측> --current-sign <±1>`.
 
 ## C. 전원·ADC 교정 (Stage 1, 슈퍼커패시터 미연결, 제한전류)
 

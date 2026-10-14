@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "edge"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 HOST_DIR = ROOT / "tests" / "host"
 SIM = HOST_DIR / "build" / "nano_host_sim"
