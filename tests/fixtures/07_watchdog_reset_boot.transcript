@@ -1,0 +1,14 @@
+# Boot after a watchdog reset: latched trip, explicit RESET required, never re-armed automatically.
+@gates unlocked
+@reset wdt
+< CGE,0,0,BOOT,0,8,0,WATCHDOG
+! ADV 600
+< CGE,\d+,\d+,TRIP,0,0,0,WATCHDOG_RESET
+< CGE,\d+,\d+,STATE,0,1,6,TRIPPED
+> CGC,1,SYNC
+< CGA,1,OK,NONE
+> CGC,2,ARM
+< CGA,2,ERR,TRIPPED
+> CGC,3,RESET
+< CGA,3,OK,NONE
+< CGE,\d+,\d+,STATE,0,6,3,READY

@@ -1,0 +1,33 @@
+# Unlocked simulator gates: charge sequence, relay settle, normal stop at 4.80 V, no auto restart.
+@gates unlocked
+! CELLS 300 300 300 300
+! ADV 600
+> CGC,10,SYNC
+< CGA,10,OK,NONE
+> CGC,11,ARM
+< CGA,11,OK,NONE
+< CGE,\d+,\d+,ARM,0,1,1,HOST
+> CGC,12,CHARGE,1
+< CGA,12,OK,PENDING
+< CGE,\d+,\d+,RELAY_ON,0,1,1,HOST
+<! CGE,.*,CHARGE_START,.*
+! ADV 60
+< CGE,\d+,\d+,CHARGE_START,0,1,1,HOST
+> CGC,13,DISCHARGE,1
+< CGA,13,ERR,CONFLICT
+! ADV 1000
+< CGT,\d+,\d+,\d+,\d+,\d+,\d+,-32768,-32768,-32768,-32768,1,0,1,0,0,0,0,0,0,0,0,85
+< CGS,\d+,\d+,ACTIVE,0,1,0,\d+,13,.*
+> CGC,14,PING
+< CGA,14,OK,NONE
+! CELLS 1205 1205 1205 1205
+! ADV 200
+< CGE,\d+,\d+,CHARGE_STOP,0,1,0,PACK_LIMIT
+! ADV 100
+< CGE,\d+,\d+,RELAY_OFF,0,0,0,SEQUENCER
+< CGE,\d+,\d+,STATE,0,5,4,ARMED
+> CGC,15,CHARGE,1
+< CGA,15,ERR,LIMIT
+> CGC,16,OFF
+< CGA,16,OK,NONE
+< CGE,\d+,\d+,DISARM,0,0,0,OFF

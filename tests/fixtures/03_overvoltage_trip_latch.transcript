@@ -1,0 +1,27 @@
+# Pack over-voltage trips and latches; RESET only when the condition is gone; RESET never re-arms.
+@gates unlocked
+! ADV 600
+> CGC,1,SYNC
+< CGA,1,OK,NONE
+> CGC,2,ARM
+< CGA,2,OK,NONE
+> CGC,3,ESR,2,1
+< CGA,3,OK,NONE
+< CGE,\d+,\d+,ESR_START,2,1,1,HOST
+! TAPS 1265 2530 3795 5060
+! ADV 200
+< CGE,\d+,\d+,TRIP,0,0,0,PACK_OV
+< CGE,\d+,\d+,ESR_STOP,2,1,0,TRIP
+< CGE,\d+,\d+,DISARM,0,0,0,TRIP
+< CGE,\d+,\d+,STATE,0,5,6,TRIPPED
+> CGC,4,RESET
+< CGA,4,ERR,RESET_BLOCKED
+> CGC,5,ARM
+< CGA,5,ERR,TRIPPED
+! CELLS 1100 1100 1100 1100
+! ADV 1000
+< CGT,.*,1,0,85
+> CGC,6,RESET
+< CGA,6,OK,NONE
+< CGE,\d+,\d+,RESET,0,1,1,HOST
+< CGE,\d+,\d+,STATE,0,6,3,READY

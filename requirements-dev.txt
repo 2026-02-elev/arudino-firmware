@@ -1,0 +1,5 @@
+# Host-side tests and the Pi edge client (tested with these versions)
+pytest==9.1.1
+jsonschema==4.26.0
+pyserial==3.5
+# On the Raspberry Pi only (INA219 driver): smbus2

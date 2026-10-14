@@ -1,0 +1,21 @@
+# Pi stops sending: 5 s without a valid heartbeat while ARMED -> TRIPPED, all outputs off.
+@gates unlocked
+! ADV 600
+> CGC,1,SYNC
+< CGA,1,OK,NONE
+> CGC,2,ARM
+< CGA,2,OK,NONE
+> CGC,3,LEAK,3,1
+< CGA,3,OK,NONE
+! ADV 4000
+<! CGE,.*,TRIP,.*
+! ADV 1100
+< CGE,\d+,\d+,TRIP,0,0,0,HEARTBEAT_TIMEOUT
+< CGE,\d+,\d+,LEAK_STOP,3,1,0,TRIP
+# Re-connect: SYNC first (outputs already off), RESET, then an explicit ARM.
+> CGC,500,SYNC
+< CGA,500,OK,NONE
+> CGC,501,RESET
+< CGA,501,OK,NONE
+> CGC,502,ARM
+< CGA,502,OK,NONE

@@ -1,0 +1,20 @@
+# Heater runs only on a VALID NTC reading; an open NTC (same raw as cold) stops it.
+@gates unlocked
+! NTC 2 31.5
+! ADV 600
+> CGC,1,SYNC
+< CGA,1,OK,NONE
+> CGC,2,ARM
+< CGA,2,OK,NONE
+> CGC,3,HEAT,1,40
+< CGA,3,ERR,TEMP_INVALID
+> CGC,4,HEAT,2,64
+< CGA,4,OK,NONE
+< CGE,\d+,\d+,HEAT_START,2,64,64,HOST
+! ADV 1000
+< CGT,\d+,\d+,\d+,\d+,\d+,\d+,-32768,31\d\d,-32768,-32768,0,0,1,0,0,0,64,0,0,0,0,81
+! NTCRAW 2 1023
+! ADV 200
+< CGE,\d+,\d+,HEAT_STOP,2,64,0,TEMP_INVALID
+! ADV 1000
+< CGT,\d+,\d+,\d+,\d+,\d+,\d+,-32768,-32768,-32768,-32768,0,0,1,0,0,0,0,0,0,0,0,85

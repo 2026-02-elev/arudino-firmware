@@ -1,0 +1,5 @@
+tests/host/build/
+build_reports/*/
+__pycache__/
+.pytest_cache/
+*.pyc
