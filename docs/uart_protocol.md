@@ -1,6 +1,6 @@
 # CellGuard Nano ↔ Pi UART 프로토콜 v1.0
 
-- 문서 ID: CG-UART-1.0 (펌웨어 `0.1.0`, `PROTOCOL_VERSION = "1.0"`)
+- 문서 ID: CG-UART-1.0 (펌웨어 `0.2.0`, `PROTOCOL_VERSION = "1.0"`). 0.2.0 에서 하위호환 추가: `SELFTEST` 명령, `CGE SELF_TEST`, CGS lockMask bit7, ACK `SELF_TEST_FAILED` (프레임 필드 수 변경 없음)
 - 작성/구현: Yongho Ahn <nanhosoft@gmail.com>
 - 근거: `CellGuard_신규에이전트용_독립_펌웨어_전체명세서_20261014.md` §11 (이 문서는 그 명세의 **구체화**이며, 이전 펌웨어 버전과의 호환을 목표로 하지 않는다)
 - 기준 구현: `firmware/CellGuardNano/cg_protocol.*`, `cg_controller.*`. Pi 측 구현은 별도 저장소 `2026-02-elev/data-collector` (`cg_collector/protocol.py`)
@@ -55,6 +55,7 @@ CGC,<seq>,<CMD>[,<arg>...]
 | `OFF` | – | 모든 출력 OFF. ARMED/ACTIVE→READY. TRIPPED 는 유지. **항상 성공(멱등)** | 항상 |
 | `TRIP` | – | 모든 출력 OFF + `TRIPPED(HOST_TRIP)` 래치. **항상 성공(멱등)** | 항상 |
 | `RESET` | – | TRIPPED 래치 해제 → READY/LOCKED. ARM 이 아님 | 해제 조건(§6) 충족 |
+| `SELFTEST` | – | 자체점검(POST) 재실행: SELF_TEST 상태로 5Hz 샘플 3회 → `CGE SELF_TEST` 결과 → READY/LOCKED. 응답 `OK,PENDING`. 부팅 점검이 진행 중이면 그 결과를 기다리라는 뜻으로 `OK,PENDING` (`docs/self_test.md`) | SYNC 이후, READY/LOCKED, 모든 출력 OFF (ARMED/ACTIVE → `BAD_STATE`, TRIPPED → `TRIPPED`) |
 | `CHARGE` | `0\|1` | 충전 경로 시작/정지 | ARMED/ACTIVE, 전력 게이트 해제 |
 | `DISCHARGE` | `0\|1` | 방전 경로 시작/정지 | ARMED/ACTIVE, 전력 게이트 해제 |
 | `ESR` | `cell_id(1..4),0\|1` | 셀 ESR 릴레이(RLY1) 코일 | ARMED/ACTIVE, 매핑+ESR 접점 게이트 |
@@ -106,6 +107,7 @@ CGA,<seq>,ERR,<reason>
 | `CONCURRENCY` | 동시 고장 주입 수 / PWM 상한 초과 |
 | `TEMP_INVALID` | HEAT: 해당 셀 온도 품질이 VALID 아님 (NTC 포화/단선 구분 불가). CHARGE/DISCHARGE/ESR/LEAK/HEAT: 임의 셀에 구별 가능한 NTC 이상(`SHORT_OR_LOW`/`ADC_INVALID`) |
 | `RESET_BLOCKED` | RESET 해제 조건 미충족 |
+| `SELF_TEST_FAILED` | 자체점검 실패가 래치된 상태에서 ARM (SELFTEST 통과 또는 재부팅 전까지) |
 
 ### 4.2 `CGT` — 1Hz 텔레메트리 (23 필드, 고정)
 
@@ -145,7 +147,7 @@ CGS,seq,millis,state,trip,relay,lockMask,hbAge_ms,lastCmdSeq,rxOk,rxCrcErr,rxFor
 | 3 | `state` | `BOOT_SAFE`/`SELF_TEST`/`LOCKED`/`READY`/`ARMED`/`ACTIVE`/`TRIPPED` |
 | 4 | `trip` | trip code |
 | 5 | `relay` | 팩 릴레이(RLY2, D8) 코일 **명령** 0/1. 접점 상태 아님 |
-| 6 | `lockMask` | bit0 `POWER_LOCKED`, bit1 `ESR_LOCKED`, bit2 `LEAK_LOCKED`, bit3 `HEAT_LOCKED`, bit4 `MEAS_INVALID`, bit5 `NOSYNC`, bit6 `TEMP_SENSOR_FAULT` (유효 샘플에서 NTC 단락/범위 밖) |
+| 6 | `lockMask` | bit0 `POWER_LOCKED`, bit1 `ESR_LOCKED`, bit2 `LEAK_LOCKED`, bit3 `HEAT_LOCKED`, bit4 `MEAS_INVALID`, bit5 `NOSYNC`, bit6 `TEMP_SENSOR_FAULT` (유효 샘플에서 NTC 단락/범위 밖), bit7 `SELF_TEST_FAILED` (자체점검 실패 래치) |
 | 7 | `hbAge_ms` | 마지막 유효 하트비트 이후 경과(ms, 최대 999999). 없으면 999999 |
 | 8 | `lastCmdSeq` | 마지막 실행 seq, 없으면 -1 |
 | 9–12 | `rxOk,rxCrcErr,rxFormatErr,rxOverflow` | 수신 카운터 (uint16 wrap) |
@@ -181,6 +183,7 @@ CGE,eventSeq,millis,eventCode,cell_id,requested,commanded,reason
 | `STATE` | 이전 상태 번호 / 새 상태 번호 | 상태 이름 (새 상태) |
 | `TRIP` | 0/0 | trip 이름 (§6.2) |
 | `RESET` | 1/1 | `HOST` |
+| `SELF_TEST` | 실패 비트 / 경고 비트 | `PASS` `WARN` `FAIL` — 비트 정의는 `docs/self_test.md` |
 | `RELAY_ON` / `RELAY_OFF` | 1/1, x/0 | `HOST` `SEQUENCER` `TRIP` |
 | `CHARGE_START` / `CHARGE_STOP` | 1/1, x/0 | `HOST` `PACK_LIMIT` `CELL_LIMIT` `TIMEOUT` `TRIP` `OFF` `SYNC` |
 | `DISCHARGE_START` / `DISCHARGE_STOP` | 1/1, x/0 | `HOST` `CELL_UNDERVOLTAGE` `TIMEOUT` `TRIP` `OFF` `SYNC` |
@@ -195,7 +198,7 @@ CGE,eventSeq,millis,eventCode,cell_id,requested,commanded,reason
 CGV,firmware_version,protocol_version,map_ver,flags
 ```
 
-- 예: `CGV,0.1.0,1.0,PCB2-20260918-R2,0`
+- 예: `CGV,0.2.0,1.0,PCB2-20260918-R2,0`
 - `flags` (10진 정수 비트마스크). **모두 사람이 실물 검증 후 `hardware_verification.h` 에 기록해야만 1 이 된다.**
 
 | bit | 이름 | 기본 |

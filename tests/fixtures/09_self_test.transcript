@@ -1,0 +1,32 @@
+# Power-on self test (POST) and the SELFTEST command (docs/self_test.md)
+@gates unlocked
+< CGV,0\.2\.0,1\.0,PCB2-20260918-R2,\d+
+< CGE,0,0,BOOT,0,1,0,POWER_ON
+# NTC 3 shorted at power-on: POST fails (16 = NTC_FAULT) and latches LOCKED
+! NTCRAW 3 0
+! ADV 1000
+< CGE,\d+,400,SELF_TEST,0,16,\d+,FAIL
+< CGE,\d+,400,STATE,0,1,2,LOCKED
+# lockMask 224 = SELF_TEST_FAILED(128) + TEMP_SENSOR_FAULT(64) + NOSYNC(32)
+< CGS,\d+,\d+,LOCKED,0,0,224,\d+,-1,.*
+> CGC,1,SYNC
+< CGA,1,OK,NONE
+> CGC,2,ARM
+< CGA,2,ERR,SELF_TEST_FAILED
+# sensor repaired: still locked until the check is repeated
+! NTCRAW 3 1023
+! ADV 1000
+> CGC,3,ARM
+< CGA,3,ERR,SELF_TEST_FAILED
+> CGC,4,SELFTEST
+< CGA,4,OK,PENDING
+< CGE,\d+,\d+,STATE,0,2,1,SELF_TEST
+! ADV 1000
+< CGE,\d+,\d+,SELF_TEST,0,0,\d+,WARN
+< CGE,\d+,\d+,STATE,0,1,3,READY
+> CGC,5,ARM
+< CGA,5,OK,NONE
+> CGC,6,SELFTEST
+< CGA,6,ERR,BAD_STATE
+> CGC,7,OFF
+< CGA,7,OK,NONE

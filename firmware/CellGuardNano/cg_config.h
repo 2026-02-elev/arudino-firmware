@@ -6,7 +6,7 @@
 #pragma once
 #include <stdint.h>
 
-#define CG_FW_VERSION "0.1.0"
+#define CG_FW_VERSION "0.2.0"
 #define CG_PROTOCOL_VERSION "1.0"
 #define CG_MAP_VERSION "PCB2-20260918-R2"
 
@@ -24,7 +24,7 @@ static const uint16_t TELEMETRY_PERIOD_MS = 1000;  // 1 Hz CGT + CGS
 static const uint16_t HEARTBEAT_TIMEOUT_MS = 5000;
 static const uint16_t RELAY_SETTLE_MS = 50;        // RLY2 close before MOS on / MOS off before RLY2 open
 static const uint16_t DEADTIME_MS = 200;           // charge <-> discharge break-before-make
-static const uint8_t SELF_TEST_SAMPLES = 2;
+static const uint8_t SELF_TEST_SAMPLES = 3;        // power-on self test: 3 samples (~0.4 s), see finishSelfTest()
 
 // ---- Maximum on-times (every actuator expires) ----
 static const uint32_t CHARGE_MAX_MS = 900000UL;     // 15 min (ideal 22R charge tau ~27.5 s)
@@ -72,6 +72,18 @@ static const uint16_t BANDGAP_MAX_RAW = 540;
 // Tap divider: R_top 47k (tap -> ADC), R_bottom 43k (ADC -> GND).
 static const uint32_t TAP_DIV_TOP_OHM = 47000UL;
 static const uint32_t TAP_DIV_BOTTOM_OHM = 43000UL;
+
+// ---- Power-on self test (POST) ----
+// A tap or bandgap reading that moves more than this across the POST samples
+// (outputs all off, pack at rest) points to a loose connection or a noisy reference.
+static const uint16_t SELF_TEST_MAX_SPREAD_RAW = 10;  // ~51 mV at a tap, ~24 mV at the bandgap
+// Calibration plausibility (a typo in calibration.h must not reach the protection limits).
+static const uint16_t CAL_AREF_MIN_MV = 2400, CAL_AREF_MAX_MV = 2600;
+static const uint16_t CAL_V5_MIN_MV = 4500, CAL_V5_MAX_MV = 5500;
+static const int32_t CAL_GAIN_MIN_PPM = 900000L, CAL_GAIN_MAX_PPM = 1100000L;
+static const int16_t CAL_OFFSET_MAX_MV = 200;
+static const uint16_t CAL_NTC_B_MIN = 2500, CAL_NTC_B_MAX = 5000;
+static const uint16_t CAL_OHM_MIN = 1000, CAL_OHM_MAX = 60000;  // NTC R25 and pull-up (uint16)
 
 static const int16_t INVALID_I16 = -32768;  // sentinel for invalid mV / cC fields
 

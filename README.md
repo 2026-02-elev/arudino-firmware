@@ -53,7 +53,7 @@ tools/build_firmware.sh                              # ARDUINO_CLI=/path/to/ardu
 ```
 
 Arduino IDE: `firmware/CellGuardNano/CellGuardNano.ino` 열기 → 보드 *Arduino Nano*, 프로세서 *ATmega328P* (또는 *Old Bootloader*).
-현재 사용량: Flash 20.4 KB / 30 KB (66%), 전역 RAM 1159 B / 2048 B (56%) — `build_reports/summary.txt`.
+현재 사용량: Flash 21.4 KB / 30 KB (69%), 전역 RAM 1185 B / 2048 B (57%) — `build_reports/summary.txt`.
 
 벤치 빌드(단일 출력 펄스 시험 명령 `BENCH` 활성, 셀/부하 분리 상태 전용):
 
@@ -95,6 +95,7 @@ python3 -m pytest -q tests/python       # 넷리스트 대조 / UART 트랜스�
 | NTC | raw ≥ 1020 → `SATURATED_OR_OPEN`, 온도 `-32768`/null. 25°C 로 기록하지 않음 |
 | 전류 | Nano 는 측정하지 않음. Pi INA219 별도, 미설치 시 `null` + `INA219_UNAVAILABLE` |
 | 부팅 | `.init3` 에서 D9 HIGH, D7 HIGH, 나머지 액추에이터 LOW → 595 에 0 래치 후 /OE enable |
+| 부팅 자체점검 | 출력 OFF 상태에서 5Hz 3샘플: AREF·탭 포화/역전/흔들림·NTC 단락·교정값 → `CGE SELF_TEST` PASS/WARN/FAIL. 실패는 LOCKED 래치(`SELFTEST` 재점검 통과 전까지 ARM 거부). `docs/self_test.md` |
 | 하트비트 | ARMED/ACTIVE 에서 새로 실행된 OK 명령만 갱신, 5s → TRIP |
 | 시퀀스 | 중복 seq 는 재실행 없이 동일 ACK, 오래된 seq 는 `OLDSEQ` (OFF/TRIP 은 항상 실행) |
 | 게이트 | MAP / ESR 릴레이 / 팩 릴레이 / MOS / R17 / 열보호 — 컴파일 타임, UART 로 변경 불가. 충방전은 MAP(하네스·탭 경로)까지 요구 |
@@ -108,5 +109,6 @@ python3 -m pytest -q tests/python       # 넷리스트 대조 / UART 트랜스�
 - [docs/safety_states.md](docs/safety_states.md) — 상태기계, 임계값, 인터록, 경계값 시험, 미해결 위험
 - [docs/uart_protocol.md](docs/uart_protocol.md) — CRC, 전체 프레임 정의, seq/중복/오류, 요청·명령·실물 구분
 - [docs/calibration_and_bench_checklist.md](docs/calibration_and_bench_checklist.md) — 실물 검사 순서와 기록표
+- [docs/self_test.md](docs/self_test.md) — 부팅 자체점검(POST)·`SELFTEST` 테스트 모드, 결과 비트, 점검 못 하는 것
 - [docs/known_limitations.md](docs/known_limitations.md) — 필수 미해결 목록
 - [docs/acceptance_status.md](docs/acceptance_status.md) — 빌드/시험 결과와 인수 단계 표

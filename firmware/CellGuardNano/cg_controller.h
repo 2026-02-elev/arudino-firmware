@@ -3,6 +3,7 @@
 //
 // State machine (docs/safety_states.md):
 //   BOOT_SAFE -> SELF_TEST -> LOCKED / READY -> ARMED -> ACTIVE
+//   READY / LOCKED --SELFTEST--> SELF_TEST (re-run of the power-on self test)
 //   any -> TRIPPED (latched; RESET -> READY/LOCKED when conditions are normal)
 // Local protection never depends on the Pi or the cloud.
 #pragma once
@@ -44,6 +45,28 @@ enum TripCode : uint8_t {
   TRIP_TAP_STEP = 14,            // a tap fell abruptly while charging (harness lost?)
   TRIP_TEMP_SENSOR_FAULT = 15,   // NTC short / invalid while an actuator is on
 };
+
+// Power-on self test (POST) result, reported as CGE SELF_TEST
+// (requested = fail mask, commanded = warn mask, reason PASS / WARN / FAIL).
+// Any fail bit except STF_RESET_CAUSE latches LOCKED (lockMask bit 7) until a
+// SELFTEST passes or the Nano restarts. Warn bits never block.
+enum SelfTestFail : uint8_t {
+  STF_AREF = 1u << 0,           // bandgap outside its window: 2.5 V reference / AREF wiring
+  STF_ADC_SATURATED = 1u << 1,  // a tap channel at full scale (over-range or divider fault)
+  STF_TAP_INVERSION = 1u << 2,  // cumulative taps not monotonic: harness / tap divider order or open
+  STF_ADC_UNSTABLE = 1u << 3,   // tap or bandgap raw spread > SELF_TEST_MAX_SPREAD_RAW at rest
+  STF_NTC_FAULT = 1u << 4,      // an NTC reads short / invalid (distinguishable sensor fault)
+  STF_CALIBRATION = 1u << 5,    // calibration constants outside the plausible range
+  STF_RESET_CAUSE = 1u << 6,    // boot after a watchdog / brownout reset (also trips, not a lock)
+};
+enum SelfTestWarn : uint8_t {
+  STW_PACK_NEAR_ZERO = 1u << 0,  // pack ~0 V: empty pack and disconnected harness look alike
+  STW_NTC_SATURATED = 1u << 1,   // NTC saturated: cold (<= ~25 degC) or open, heaters stay blocked
+  STW_CAL_NOMINAL = 1u << 2,     // nominal (unmeasured) calibration in use
+  STW_HW_LOCKED = 1u << 3,       // no hardware gate verified: every actuator command is refused
+  STW_SIM_OR_BENCH = 1u << 4,    // host simulator or bench build
+};
+static const uint8_t STF_LOCKING = (uint8_t)~STF_RESET_CAUSE;
 
 // MCUSR bits as reported in CGS.resetFlags.
 enum ResetFlag : uint8_t {
@@ -98,6 +121,8 @@ class Controller {
   bool synced() const { return synced_; }
   const OutputState& outputs() const { return o_; }
   const Measurement& measurement() const { return m_; }
+  uint8_t selfTestFail() const { return postFail_; }  // latched locking fail bits of the last POST
+  uint8_t selfTestWarn() const { return postWarn_; }
 
  private:
   enum PowerPhase : uint8_t { PP_IDLE, PP_CLOSING, PP_ON, PP_OPENING };
@@ -130,6 +155,7 @@ class Controller {
   Result cmdLeak(uint8_t cell, bool on);
   Result cmdHeat(uint8_t cell, uint8_t pwm);
   Result cmdBench(uint8_t channel, bool on);
+  Result cmdSelfTest();
   Result checkActuationAllowed(bool gateOpen) const;
 
   // Measurement and protection
@@ -137,7 +163,10 @@ class Controller {
   uint16_t readAveraged(uint8_t channel, uint8_t discard);
   void evaluateSafety();
   void runTimers(uint32_t now);
+  void startSelfTest(bool atBoot);
+  void accumulateSelfTest();
   void finishSelfTest();
+  bool calibrationPlausible() const;
   bool resetConditionsOk() const;
   bool tempSensorFault() const;  // a distinguishable NTC fault (short / invalid) on any cell
   bool actuatorsOn() const { return powerDir_ != DIR_NONE || o_.esrMask || o_.leakMask || o_.heat[0] || o_.heat[1] || o_.heat[2] || o_.heat[3]; }
@@ -209,7 +238,16 @@ class Controller {
 
   uint32_t now_;
   uint32_t lastSampleMs_;
-  uint8_t samplesTaken_;
+  // POST accumulators (SELF_TEST state)
+  uint8_t postSamples_;
+  bool postAtBoot_;
+  uint8_t postVq_;          // OR of the voltage quality bits
+  bool postNtcFault_;
+  bool postNtcSat_;
+  uint16_t postMin_[CELL_COUNT + 1];  // taps + bandgap
+  uint16_t postMax_[CELL_COUNT + 1];
+  uint8_t postFail_;        // latched locking fail bits
+  uint8_t postWarn_;
   uint32_t lastTelemetryMs_;
   uint16_t telSeq_;
   uint16_t eventSeq_;

@@ -1,9 +1,12 @@
 # Default build: every hardware gate is locked. Telemetry flows, actuation is refused.
 @gates locked
-< CGV,0\.1\.0,1\.0,PCB2-20260918-R2,512
+< CGV,0\.2\.0,1\.0,PCB2-20260918-R2,512
 < CGE,0,0,BOOT,0,1,0,POWER_ON
 ! ADV 1000
-< CGE,\d+,200,STATE,0,1,2,LOCKED
+# Power-on self test: 3 samples (0/200/400 ms). No failure; warnings 30 = NTC_SATURATED(2) +
+# CAL_NOMINAL(4) + HW_LOCKED(8) + SIM_OR_BENCH(16)
+< CGE,\d+,400,SELF_TEST,0,0,30,WARN
+< CGE,\d+,400,STATE,0,1,2,LOCKED
 # Room temperature: every NTC saturated -> sentinel + SATURATED_OR_OPEN (85 = 0b01010101)
 < CGT,0,1000,\d+,\d+,\d+,\d+,-32768,-32768,-32768,-32768,0,0,0,0,0,0,0,0,0,0,0,85
 < CGS,0,1000,LOCKED,0,0,47,999999,-1,0,0,0,0,1,0,0,450
@@ -11,7 +14,7 @@
 < CGA,1,ERR,NOSYNC
 > CGC,1,SYNC
 < CGA,1,OK,NONE
-< CGV,0\.1\.0,1\.0,PCB2-20260918-R2,512
+< CGV,0\.2\.0,1\.0,PCB2-20260918-R2,512
 > CGC,2,ARM
 < CGA,2,ERR,HARDWARE_LOCKED
 > CGC,3,HEAT,1,40

@@ -359,7 +359,7 @@ TEST(boot_outputs_safe_and_oe_after_clear) {
   CHECK_EQ(ctl.state(), cg::ST_SELF_TEST);
   std::vector<std::string> lines = hal.takeLines();
   CHECK(!lines.empty());
-  CHECK_EQ(checkedPayload(lines[0]), "CGV,0.1.0,1.0,PCB2-20260918-R2,0");
+  CHECK_EQ(checkedPayload(lines[0]), "CGV,0.2.0,1.0,PCB2-20260918-R2,0");
 }
 
 // ---- State machine -------------------------------------------------------------------
@@ -771,7 +771,8 @@ TEST(watchdog_reset_boots_tripped) {
   r.cmd("CGC,1,SYNC");
   CHECK_EQ(r.cmd("CGC,2,ARM"), "CGA,2,ERR,TRIPPED");
   CHECK_EQ(r.cmd("CGC,3,RESET"), "CGA,3,OK,NONE");
-  CHECK_EQ(r.ctl->state(), cg::ST_READY);
+  CHECK_EQ(r.ctl->state(), cg::ST_READY);  // the reset cause is reported, it does not lock
+  CHECK_EQ(r.ctl->selfTestFail(), 0);
 }
 
 TEST(stalled_loop_trips_when_armed) {
@@ -981,9 +982,10 @@ TEST(normal_charge_ramp_is_not_a_step) {
 TEST(ntc_short_blocks_and_trips_actuators) {
   Rig r(unlockedGates());
   r.setCells(800, 800, 800, 800);
-  r.setNtcRaw(3, 0);  // cell3 NTC shorted: clearly a sensor fault
   r.advance(500);
   r.syncArm(1);
+  r.setNtcRaw(3, 0);  // cell3 NTC shorted after the self test: clearly a sensor fault
+  r.advance(200);
   CHECK_EQ(r.cmd("CGC,3,CHARGE,1"), "CGA,3,ERR,TEMP_INVALID");
   CHECK_EQ(r.cmd("CGC,4,ESR,1,1"), "CGA,4,ERR,TEMP_INVALID");
   r.advance(1000);
@@ -1017,6 +1019,149 @@ TEST(ntc_out_of_range_during_discharge_trips) {
   r.advance(200);
   CHECK_EQ(r.ctl->trip(), cg::TRIP_TEMP_SENSOR_FAULT);
   CHECK(!r.dischargeOn());
+}
+
+// ---- Power-on self test (POST) ----------------------------------------------------------
+
+// fields of the CGE SELF_TEST event: requested = fail mask, commanded = warn mask
+static std::vector<std::string> selfTestEvent(const Rig& r, size_t m = 0) {
+  std::vector<std::string> found;
+  for (const std::string& e : r.since(m, "CGE,"))
+    if (splitFields(e)[3] == "SELF_TEST") found = splitFields(e);
+  return found;
+}
+
+TEST(post_reports_pass_or_warnings_at_boot) {
+  {
+    Rig r(lockedGates());  // shipped default: all gates locked, NTC saturated at room temperature
+    r.advance(500);
+    std::vector<std::string> e = selfTestEvent(r);
+    CHECK_EQ(e.size(), 8u);
+    CHECK_EQ(e[5], "0");
+    CHECK_EQ(e[6], std::to_string(cg::STW_NTC_SATURATED | cg::STW_CAL_NOMINAL | cg::STW_HW_LOCKED));
+    CHECK_EQ(e[7], "WARN");
+    CHECK_EQ(r.ctl->state(), cg::ST_LOCKED);
+    // order: BOOT, STATE SELF_TEST, SELF_TEST, STATE LOCKED
+    std::vector<std::string> ev = r.since(0, "CGE,");
+    CHECK_EQ(splitFields(ev[2])[3], "SELF_TEST");
+    CHECK_EQ(splitFields(ev[3])[7], "LOCKED");
+    CHECK_EQ(splitFields(ev[2])[2], "400");  // 3 samples at 0 / 200 / 400 ms
+  }
+  {
+    Rig r(unlockedGates());
+    for (int c = 1; c <= 4; c++) r.setNtcC(c, 30.0);  // readable NTCs
+    r.advance(500);
+    std::vector<std::string> e = selfTestEvent(r);
+    CHECK_EQ(e[5], "0");
+    CHECK_EQ(e[6], std::to_string(cg::STW_CAL_NOMINAL));
+    CHECK_EQ(r.ctl->state(), cg::ST_READY);
+  }
+}
+
+TEST(post_fail_locks_until_selftest_passes) {
+  Rig r(unlockedGates());
+  r.setNtcRaw(3, 0);  // NTC shorted at power-on
+  r.advance(500);
+  std::vector<std::string> e = selfTestEvent(r);
+  CHECK_EQ(e[5], std::to_string(cg::STF_NTC_FAULT));
+  CHECK_EQ(e[7], "FAIL");
+  CHECK_EQ(r.ctl->state(), cg::ST_LOCKED);
+  CHECK_EQ(r.cmd("CGC,1,SYNC"), "CGA,1,OK,NONE");
+  CHECK_EQ(r.cmd("CGC,2,ARM"), "CGA,2,ERR,SELF_TEST_FAILED");
+  r.advance(1000);
+  CHECK_EQ(std::stoi(fieldOf(r.lastOf("CGS,"), 6)) & 0x80, 0x80);  // lockMask bit7 SELF_TEST_FAILED
+  // repairing the sensor alone does not unlock: the check has to be repeated
+  r.setNtcC(3, 22.0);
+  r.advance(400);
+  CHECK_EQ(r.ctl->state(), cg::ST_LOCKED);
+  size_t m = r.mark();
+  CHECK_EQ(r.cmd("CGC,3,SELFTEST"), "CGA,3,OK,PENDING");
+  CHECK_EQ(r.ctl->state(), cg::ST_SELF_TEST);
+  CHECK_EQ(r.cmd("CGC,4,ARM"), "CGA,4,ERR,SELF_TEST_FAILED");
+  r.advance(700);
+  e = selfTestEvent(r, m);
+  CHECK_EQ(e[5], "0");
+  CHECK_EQ(e[7], "WARN");  // NTC saturated + nominal calibration
+  CHECK_EQ(r.ctl->state(), cg::ST_READY);
+  r.cmd("CGC,5,STATUS");
+  CHECK_EQ(std::stoi(fieldOf(r.lastOf("CGS,"), 6)) & 0x80, 0);
+  CHECK_EQ(r.cmd("CGC,6,ARM"), "CGA,6,OK,NONE");
+}
+
+TEST(post_detects_reference_inversion_and_unstable_adc) {
+  {
+    Rig r(unlockedGates());
+    r.hal.adc[cg::adc::BANDGAP] = 300;  // AREF wrong at power-on
+    r.advance(500);
+    CHECK_EQ(std::stoi(selfTestEvent(r)[5]) & cg::STF_AREF, cg::STF_AREF);
+    CHECK_EQ(std::stoi(selfTestEvent(r)[5]) & cg::STF_NTC_FAULT, 0);  // not blamed on the NTCs
+    r.hal.adc[cg::adc::BANDGAP] = 450;  // recovers, but the failed check stays latched
+    r.advance(1000);
+    CHECK_EQ(r.ctl->state(), cg::ST_LOCKED);
+  }
+  {
+    Rig r(unlockedGates());
+    r.setTaps(1200, 2400, 1000, 4800);  // tap 3 below tap 2: harness order / open tap
+    r.advance(500);
+    CHECK_EQ(std::stoi(selfTestEvent(r)[5]), cg::STF_TAP_INVERSION);
+  }
+  {
+    Rig r(unlockedGates());
+    r.advance(100);
+    r.hal.adc[1] += 20;  // tap 2 jumps by ~100 mV between POST samples (loose contact)
+    r.advance(400);
+    CHECK_EQ(std::stoi(selfTestEvent(r)[5]), cg::STF_ADC_UNSTABLE);
+  }
+  {
+    Rig r(unlockedGates());
+    r.setCells(0, 0, 0, 0);  // empty pack or no harness: a warning, not a failure
+    r.advance(500);
+    CHECK_EQ(selfTestEvent(r)[5], "0");
+    CHECK_EQ(std::stoi(selfTestEvent(r)[6]) & cg::STW_PACK_NEAR_ZERO, cg::STW_PACK_NEAR_ZERO);
+  }
+}
+
+TEST(post_rejects_implausible_calibration) {
+  FakeHal hal;
+  for (int i = 0; i < 4; i++) hal.adc[i] = rawFromTapMv(600.0 * (i + 1));  // stays below the OV trip
+  cg::Calibration cal;
+  cg::nominalCalibration(cal);
+  cal.arefMv = 3000;  // typo in calibration.h
+  cg::Controller ctl(hal, unlockedGates(), cal);
+  ctl.begin(cg::RESET_POWER_ON);
+  for (int t = 0; t <= 500; t += 10) {
+    ctl.poll();
+    hal.now += 10;
+  }
+  CHECK_EQ(ctl.selfTestFail() & cg::STF_CALIBRATION, cg::STF_CALIBRATION);
+  CHECK_EQ(ctl.state(), cg::ST_LOCKED);
+}
+
+TEST(selftest_command_rules) {
+  Rig r(unlockedGates());
+  CHECK_EQ(r.cmd("CGC,1,SELFTEST"), "CGA,1,ERR,NOSYNC");
+  CHECK_EQ(r.cmd("CGC,1,SYNC"), "CGA,1,OK,NONE");
+  CHECK_EQ(r.cmd("CGC,2,SELFTEST"), "CGA,2,OK,PENDING");  // boot POST still running: its result follows
+  r.advance(500);
+  CHECK_EQ(r.cmd("CGC,3,ARM"), "CGA,3,OK,NONE");
+  CHECK_EQ(r.cmd("CGC,4,SELFTEST"), "CGA,4,ERR,BAD_STATE");  // never while armed
+  CHECK_EQ(r.cmd("CGC,5,TRIP"), "CGA,5,OK,NONE");
+  CHECK_EQ(r.cmd("CGC,6,SELFTEST"), "CGA,6,ERR,TRIPPED");  // a trip stays latched
+  CHECK_EQ(r.cmd("CGC,7,RESET"), "CGA,7,OK,NONE");
+  CHECK_EQ(r.cmd("CGC,8,SELFTEST"), "CGA,8,OK,PENDING");
+  CHECK_EQ(r.cmd("CGC,9,CHARGE,1"), "CGA,9,ERR,NOT_ARMED");
+  CHECK_EQ(r.cmd("CGC,10,ARM"), "CGA,10,ERR,BAD_STATE");  // not while the check runs
+  r.advance(600);
+  CHECK_EQ(r.ctl->state(), cg::ST_READY);
+}
+
+TEST(watchdog_boot_reports_reset_cause_in_post) {
+  Rig r(unlockedGates(), cg::RESET_WATCHDOG);
+  r.advance(500);
+  std::vector<std::string> e = selfTestEvent(r);
+  CHECK_EQ(std::stoi(e[5]) & cg::STF_RESET_CAUSE, cg::STF_RESET_CAUSE);
+  CHECK_EQ(e[7], "FAIL");
+  CHECK_EQ(r.ctl->state(), cg::ST_TRIPPED);
 }
 
 int main(int argc, char** argv) {

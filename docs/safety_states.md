@@ -13,10 +13,12 @@
 POWER_ON/RESET
   └─ .init3 : 모든 액추에이터 핀 안전 레벨 (D9 HIGH, D7 HIGH, 나머지 LOW), MCUSR 저장, WDT 정지
      └─ BOOT_SAFE : 595 에 0 시프트·래치 → /OE LOW, CGV + BOOT 이벤트
-        └─ SELF_TEST : 5Hz 샘플 2회 (AREF 밴드갭, 탭, NTC)
+        └─ SELF_TEST : 자체점검(POST) 5Hz 샘플 3회 (AREF 밴드갭, 탭 포화·역전·안정성, NTC, 교정 상수)
+            │           → CGE SELF_TEST (PASS / WARN / FAIL), docs/self_test.md
             ├─ 워치독 리셋 플래그 → TRIPPED(WATCHDOG_RESET)
             ├─ 브라운아웃(전원투입 아님) → TRIPPED(BROWNOUT_RESET)
-            └─ LOCKED  : 측정 오류 또는 모든 게이트 잠김(기본 빌드) — 구동 명령 거부, 텔레메트리는 동작
+            └─ LOCKED  : 측정 오류, 자체점검 실패(래치, SELFTEST 통과 전까지) 또는 모든 게이트 잠김(기본 빌드)
+                         — 구동 명령 거부, 텔레메트리는 동작
                READY   : 측정 유효 + 최소 1개 게이트 해제(또는 벤치 빌드), 출력 OFF
                  └─ ARM (SYNC 이후) ─▶ ARMED : 출력 OFF, 하트비트 감시 시작
                       └─ CHARGE/DISCHARGE/ESR/LEAK/HEAT ─▶ ACTIVE
@@ -24,6 +26,7 @@ POWER_ON/RESET
                            ├─ OFF / SYNC → 모든 출력 OFF, READY
                            └─ 이상 → TRIPPED
 TRIPPED : 모든 출력 OFF + 원인 코드 래치. 조건 정상 + 명시적 RESET → READY/LOCKED (ARM 아님)
+READY/LOCKED --SELFTEST--> SELF_TEST (출력 모두 OFF 일 때만) → READY/LOCKED
 ```
 
 - `ARM` 은 출력을 켜지 않는다. 출력은 별도 명령으로만 켜진다.
@@ -130,6 +133,9 @@ TRIPPED : 모든 출력 OFF + 원인 코드 래치. 조건 정상 + 명시적 RE
 | `top_harness_unplugged_refuses_charge` / `harness_lost_while_charging_trips` / `normal_charge_ramp_is_not_a_step` | 부분 이탈 거부, 충전 중 이탈 TRIP, 정상 상승·ESR 계단은 오검출 없음 |
 | `ntc_short_blocks_and_trips_actuators` / `ntc_out_of_range_during_discharge_trips` | NTC 단락 → 거부/TRIP, 포화는 충전 유지 |
 | `watchdog_reset_boots_tripped` / `stalled_loop_trips_when_armed` | 리셋/루프 정지 처리 |
+| `post_reports_pass_or_warnings_at_boot` / `post_fail_locks_until_selftest_passes` | 부팅 자체점검 결과 이벤트, 실패 래치 → SELFTEST 통과 후 ARM |
+| `post_detects_reference_inversion_and_unstable_adc` / `post_rejects_implausible_calibration` | AREF·탭 역전·raw 흔들림·교정값 실패, 0V 팩은 경고 |
+| `selftest_command_rules` / `watchdog_boot_reports_reset_cause_in_post` | SELFTEST 허용 상태, 리셋 원인 보고 |
 
 ## 6. 현재 회로가 해결하지 못하는 안전 위험 (요약 — 상세는 `known_limitations.md`)
 

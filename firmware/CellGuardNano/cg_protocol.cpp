@@ -225,6 +225,7 @@ bool lookupCommand(const char* name, CmdSpec& spec, bool benchEnabled) {
   if (pstrEquals(name, PSTR("OFF"))) { spec = {CMD_OFF, 0, 0, 0, 0}; return true; }
   if (pstrEquals(name, PSTR("TRIP"))) { spec = {CMD_TRIP, 0, 0, 0, 0}; return true; }
   if (pstrEquals(name, PSTR("RESET"))) { spec = {CMD_RESET, 0, 0, 0, 0}; return true; }
+  if (pstrEquals(name, PSTR("SELFTEST"))) { spec = {CMD_SELFTEST, 0, 0, 0, 0}; return true; }
   if (pstrEquals(name, PSTR("CHARGE"))) { spec = {CMD_CHARGE, 1, 1, 0, 0}; return true; }
   if (pstrEquals(name, PSTR("DISCHARGE"))) { spec = {CMD_DISCHARGE, 1, 1, 0, 0}; return true; }
   if (pstrEquals(name, PSTR("ESR"))) { spec = {CMD_ESR, 2, 4, 1, 1}; return true; }

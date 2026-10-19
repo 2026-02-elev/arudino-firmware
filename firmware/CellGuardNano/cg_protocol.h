@@ -85,6 +85,7 @@ enum CmdType : uint8_t {
   CMD_LEAK,
   CMD_HEAT,
   CMD_BENCH,
+  CMD_SELFTEST,
 };
 
 enum ParseResult : uint8_t {

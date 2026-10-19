@@ -1,18 +1,18 @@
-# CellGuard 펌웨어 인수 상태 (2026-10-14)
+# CellGuard 펌웨어 인수 상태 (2026-10-19)
 
 - 작성/구현: Yongho Ahn <nanhosoft@gmail.com>
-- 펌웨어 `0.1.0`, 프로토콜 `1.0`, 맵 `PCB2-20260918-R2`
+- 펌웨어 `0.2.0` (부팅 자체점검 POST·`SELFTEST` 추가, `docs/self_test.md`), 프로토콜 `1.0`, 맵 `PCB2-20260918-R2`
 - 현재 단계: **`SOFTWARE_TESTED`** — 아래 1단계만 완료. 2단계 이후는 사람이 실물에서 수행해야 하며 수행되지 않았다.
 
 ## 1. 빌드 결과 (`tools/build_firmware.sh`, arduino-cli 1.5.2, arduino:avr 1.8.8, avr-gcc 7.3.0)
 
 | 구성 | FQBN | Flash | 전역 RAM | 프로젝트 소스 경고 |
 |---|---|---:|---:|---|
-| 기본 (Optiboot) | `arduino:avr:nano:cpu=atmega328` | 20 360 B / 30 720 B (66%) | 1 159 B / 2 048 B (56%) | 0 |
-| 구형 부트로더 | `arduino:avr:nano:cpu=atmega328old` | 20 360 B (66%) | 1 159 B (56%) | 0 |
-| 벤치 빌드 | `… -DCG_BENCH_BUILD=1` | 20 362 B (66%) | 1 159 B (56%) | 0 |
+| 기본 (Optiboot) | `arduino:avr:nano:cpu=atmega328` | 21 446 B / 30 720 B (69%) | 1 185 B / 2 048 B (57%) | 0 |
+| 구형 부트로더 | `arduino:avr:nano:cpu=atmega328old` | 21 446 B (69%) | 1 185 B (57%) | 0 |
+| 벤치 빌드 | `… -DCG_BENCH_BUILD=1` | 21 448 B (69%) | 1 185 B (57%) | 0 |
 
-- 스택: `-fstack-usage` 기준 함수별 최대 39 B(`parseCommand`), 최악 호출 깊이 합계 약 300 B 이하 추정 → 남는 889 B 안에 들어감.
+- 스택: `-fstack-usage` 기준 함수별 최대 39 B(`parseCommand`), 최악 호출 깊이 합계 약 300 B 이하 추정 → 남는 863 B 안에 들어감.
 - 동적 메모리 할당/`String` 없음. 문자열 상수는 PROGMEM.
 - 워치독: `WDTO_2S`. `.init3` 에서 `MCUSR` 저장·`wdt_disable()` — 구형 부트로더의 WDT 리셋 루프 방지 목적. Optiboot 는 `MCUSR` 를 지울 수 있음(`known_limitations.md` #17).
 - 로그: `build_reports/*.log`, 요약 `build_reports/summary.txt`.
@@ -21,8 +21,8 @@
 
 | 스위트 | 명령 | 결과 |
 |---|---|---|
-| C++ 호스트 단위시험 | `make -C tests/host test` | **50 tests, 460 checks, 0 failures** |
-| Python: 넷리스트 대조 87, UART 트랜스크립트 9 (8개 파일 + 완결성) | `python3 -m pytest -q tests/python` | **96 passed** |
+| C++ 호스트 단위시험 | `make -C tests/host test` | **56 tests, 512 checks, 0 failures** |
+| Python: 넷리스트 대조 87, UART 트랜스크립트 10 (9개 파일 + 완결성) | `python3 -m pytest -q tests/python` | **97 passed** |
 | Pi 수집기 (별도 저장소 `data-collector`, 이 시뮬레이터 사용) | `python3 -m pytest -q` | 해당 저장소 README 참조 |
 
 ### 명세 §14 테스트 그룹 대응

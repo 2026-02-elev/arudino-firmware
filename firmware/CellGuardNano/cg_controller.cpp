@@ -120,7 +120,12 @@ Controller::Controller(Hal& hal, const Gates& gates, const Calibration& cal)
   for (uint8_t i = 0; i < CELL_COUNT; i++) esrStartMs_[i] = leakStartMs_[i] = heatStartMs_[i] = 0;
   now_ = 0;
   lastSampleMs_ = 0;
-  samplesTaken_ = 0;
+  postSamples_ = 0;
+  postAtBoot_ = false;
+  postVq_ = 0;
+  postNtcFault_ = postNtcSat_ = false;
+  for (uint8_t i = 0; i <= CELL_COUNT; i++) postMin_[i] = postMax_[i] = 0;
+  postFail_ = postWarn_ = 0;
   lastTelemetryMs_ = 0;
   telSeq_ = 0;
   eventSeq_ = 0;
@@ -143,17 +148,86 @@ void Controller::begin(uint8_t resetFlags) {
 
   sendCgv();
   queueEvent(PSTR("BOOT"), 0, resetFlags, 0, bootReason);
-  setState(ST_SELF_TEST);
+  startSelfTest(true);
   flushEvents();
 }
 
+// ---- Power-on self test ------------------------------------------------------------
+// Runs with every output off: at boot, and again on SELFTEST (READY / LOCKED only).
+// Checks what the Nano can check by itself: reference, tap path, NTC path, stability
+// at rest, calibration constants, reset cause. Outputs have no read-back on this
+// hardware and are NOT verified here (see docs/self_test.md).
+
+void Controller::startSelfTest(bool atBoot) {
+  postSamples_ = 0;
+  postAtBoot_ = atBoot;
+  postVq_ = 0;
+  postNtcFault_ = postNtcSat_ = false;
+  setState(ST_SELF_TEST);
+}
+
+void Controller::accumulateSelfTest() {
+  uint16_t v[CELL_COUNT + 1];
+  for (uint8_t i = 0; i < CELL_COUNT; i++) v[i] = m_.raw[CELLS[i].tapAdc];
+  v[CELL_COUNT] = m_.bandgapRaw;
+  for (uint8_t i = 0; i <= CELL_COUNT; i++) {
+    if (postSamples_ == 0 || v[i] < postMin_[i]) postMin_[i] = v[i];
+    if (postSamples_ == 0 || v[i] > postMax_[i]) postMax_[i] = v[i];
+  }
+  postVq_ |= m_.vq;
+  const bool arefOk = (m_.vq & VQ_AREF_INVALID) == 0;
+  for (uint8_t i = 0; i < CELL_COUNT; i++) {
+    // with a bad reference every NTC reads invalid: that is reported as STF_AREF only
+    if (arefOk && (m_.tempQ[i] == TQ_SHORT_OR_LOW || m_.tempQ[i] == TQ_ADC_INVALID)) postNtcFault_ = true;
+    if (m_.tempQ[i] == TQ_SATURATED_OR_OPEN) postNtcSat_ = true;
+  }
+  if (postSamples_ < 255) postSamples_++;
+}
+
+bool Controller::calibrationPlausible() const {
+  if (cal_.arefMv < cfg::CAL_AREF_MIN_MV || cal_.arefMv > cfg::CAL_AREF_MAX_MV) return false;
+  if (cal_.v5Mv < cfg::CAL_V5_MIN_MV || cal_.v5Mv > cfg::CAL_V5_MAX_MV) return false;
+  for (uint8_t i = 0; i < CELL_COUNT; i++) {
+    if (cal_.gainPpm[i] < cfg::CAL_GAIN_MIN_PPM || cal_.gainPpm[i] > cfg::CAL_GAIN_MAX_PPM) return false;
+    if (cal_.offsetMv[i] < -cfg::CAL_OFFSET_MAX_MV || cal_.offsetMv[i] > cfg::CAL_OFFSET_MAX_MV) return false;
+  }
+  if (cal_.ntcB < cfg::CAL_NTC_B_MIN || cal_.ntcB > cfg::CAL_NTC_B_MAX) return false;
+  if (cal_.ntcR25 < cfg::CAL_OHM_MIN || cal_.ntcR25 > cfg::CAL_OHM_MAX) return false;
+  if (cal_.ntcPullup < cfg::CAL_OHM_MIN || cal_.ntcPullup > cfg::CAL_OHM_MAX) return false;
+  return true;
+}
+
 void Controller::finishSelfTest() {
-  if (resetFlags_ & RESET_WATCHDOG) {
+  uint8_t fail = 0;
+  if (postVq_ & VQ_AREF_INVALID) fail |= STF_AREF;
+  if (postVq_ & VQ_ADC_SATURATED) fail |= STF_ADC_SATURATED;
+  if (postVq_ & VQ_TAP_INVERSION) fail |= STF_TAP_INVERSION;
+  for (uint8_t i = 0; i <= CELL_COUNT; i++) {
+    if (postMax_[i] - postMin_[i] > cfg::SELF_TEST_MAX_SPREAD_RAW) fail |= STF_ADC_UNSTABLE;
+  }
+  if (postNtcFault_) fail |= STF_NTC_FAULT;
+  if (!calibrationPlausible()) fail |= STF_CALIBRATION;
+  const bool wdt = postAtBoot_ && (resetFlags_ & RESET_WATCHDOG);
+  const bool bod = postAtBoot_ && (resetFlags_ & RESET_BROWNOUT) && !(resetFlags_ & RESET_POWER_ON);
+  if (wdt || bod) fail |= STF_RESET_CAUSE;
+
+  uint8_t warn = 0;
+  if (postVq_ & VQ_PACK_NEAR_ZERO) warn |= STW_PACK_NEAR_ZERO;
+  if (postNtcSat_) warn |= STW_NTC_SATURATED;
+  if (!cal_.measured) warn |= STW_CAL_NOMINAL;
+  if (!gates_.anyUnlocked()) warn |= STW_HW_LOCKED;
+  if (gates_.benchBuild || gates_.hostSimBuild) warn |= STW_SIM_OR_BENCH;
+
+  postFail_ = fail & STF_LOCKING;
+  postWarn_ = warn;
+  queueEvent(PSTR("SELF_TEST"), 0, fail, warn, fail ? PSTR("FAIL") : warn ? PSTR("WARN") : PSTR("PASS"));
+
+  if (wdt) {
     tripNow(TRIP_WATCHDOG_RESET);  // a watchdog reset must never silently re-arm
-  } else if ((resetFlags_ & RESET_BROWNOUT) && !(resetFlags_ & RESET_POWER_ON)) {
+  } else if (bod) {
     tripNow(TRIP_BROWNOUT_RESET);
   } else {
-    setState(desiredState());
+    setState(desiredState());  // LOCKED while a locking fail bit is latched
   }
 }
 
@@ -174,7 +248,10 @@ void Controller::poll() {
     if (m_.present && sinceSample >= 2u * cfg::SAMPLE_PERIOD_MS) loopOverruns_++;
     if (m_.present && sinceSample > cfg::STALE_SAMPLE_MS && armed_) tripNow(TRIP_STALE_SAMPLE);
     acquire(now_);
-    if (state_ == ST_SELF_TEST && samplesTaken_ >= cfg::SELF_TEST_SAMPLES) finishSelfTest();
+    if (state_ == ST_SELF_TEST) {
+      accumulateSelfTest();
+      if (postSamples_ >= cfg::SELF_TEST_SAMPLES) finishSelfTest();
+    }
     evaluateSafety();
   }
 
@@ -206,7 +283,6 @@ void Controller::acquire(uint32_t now) {
   m_.present = true;
   evaluateMeasurement(m_, cal_);
   lastSampleMs_ = now;
-  if (samplesTaken_ < 255) samplesTaken_++;
 }
 
 void Controller::evaluateSafety() {
@@ -368,7 +444,7 @@ void Controller::setState(State s) {
 
 State Controller::desiredState() const {
   if (armed_) return (o_.anyOn() || powerDir_ != DIR_NONE) ? ST_ACTIVE : ST_ARMED;
-  bool locked = !m_.voltageOk() || (!gates_.anyUnlocked() && !gates_.benchBuild);
+  bool locked = !m_.voltageOk() || postFail_ != 0 || (!gates_.anyUnlocked() && !gates_.benchBuild);
   return locked ? ST_LOCKED : ST_READY;
 }
 
@@ -580,6 +656,7 @@ Controller::Result Controller::execute(const Command& c) {
       tripNow(TRIP_HOST_TRIP);
       return ok;
     case CMD_RESET: return cmdReset();
+    case CMD_SELFTEST: return cmdSelfTest();
     case CMD_CHARGE: return cmdPower(DIR_CHARGE, c.arg[0] != 0);
     case CMD_DISCHARGE: return cmdPower(DIR_DISCHARGE, c.arg[0] != 0);
     case CMD_ESR: return cmdEsr((uint8_t)c.arg[0], c.arg[1] != 0);
@@ -608,6 +685,7 @@ Controller::Result Controller::cmdArm() {
   if (state_ == ST_TRIPPED) { r.text = PSTR("TRIPPED"); return r; }
   if (armed_) { r.ok = true; r.text = PSTR("ALREADY"); return r; }
   if (!m_.voltageOk()) { r.text = PSTR("MEAS_INVALID"); return r; }
+  if (postFail_) { r.text = PSTR("SELF_TEST_FAILED"); return r; }
   if (state_ == ST_LOCKED) { r.text = PSTR("HARDWARE_LOCKED"); return r; }
   if (state_ != ST_READY) { r.text = PSTR("BAD_STATE"); return r; }
   armed_ = true;
@@ -758,6 +836,21 @@ Controller::Result Controller::cmdHeat(uint8_t cell, uint8_t pwm) {
   return r;
 }
 
+Controller::Result Controller::cmdSelfTest() {
+  Result r = {false, PSTR("NONE")};
+  if (state_ == ST_TRIPPED) { r.text = PSTR("TRIPPED"); return r; }  // RESET first; a trip stays latched
+  if (state_ == ST_SELF_TEST) { r.ok = true; r.text = PSTR("PENDING"); return r; }  // already running (boot)
+  if (armed_ || actuatorsOn() || o_.relay || o_.benchChannel != BENCH_NONE ||
+      (state_ != ST_READY && state_ != ST_LOCKED)) {
+    r.text = PSTR("BAD_STATE");  // only with every output off (OFF first)
+    return r;
+  }
+  startSelfTest(false);
+  r.ok = true;
+  r.text = PSTR("PENDING");  // result: CGE SELF_TEST after SELF_TEST_SAMPLES samples
+  return r;
+}
+
 Controller::Result Controller::cmdBench(uint8_t channel, bool on) {
   Result r = {true, PSTR("NONE")};
   if (!on) {
@@ -819,6 +912,7 @@ void Controller::sendCgs() {
   if (!m_.voltageOk()) lockMask |= 1u << 4;
   if (!synced_) lockMask |= 1u << 5;
   if (tempSensorFault()) lockMask |= 1u << 6;
+  if (postFail_) lockMask |= 1u << 7;
   uint32_t hbAge = 999999UL;
   if (hbValid_ && now_ - lastHeartbeatMs_ < hbAge) hbAge = now_ - lastHeartbeatMs_;
 
