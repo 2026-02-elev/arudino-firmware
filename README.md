@@ -105,6 +105,8 @@ python3 -m pytest -q tests/python       # 넷리스트 대조 / UART 트랜스�
 
 ## 문서
 
+- [firmware/commissioning/](firmware/commissioning/README.md) — 실물 시운전용 펌웨어 이력 0.1.1 → 0.1.6-LOAD-VERIFY (현재 실물 장착)
+
 - [docs/hardware_pinmap.md](docs/hardware_pinmap.md) — 배선표, 실물 검증 전제, R17·NTC 결함, 단자 극성
 - [docs/safety_states.md](docs/safety_states.md) — 상태기계, 임계값, 인터록, 경계값 시험, 미해결 위험
 - [docs/uart_protocol.md](docs/uart_protocol.md) — CRC, 전체 프레임 정의, seq/중복/오류, 요청·명령·실물 구분
