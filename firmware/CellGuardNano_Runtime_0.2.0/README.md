@@ -20,10 +20,23 @@ ESR 켠 뒤 60 ms 동안은 조용한 표본(quiet sample)을 받지 않는다. 
 
 ## 빌드
 
-- avr-gcc 7.3.0 (Arduino AVR core 1.8.8, `eightanaloginputs`), `-Os -flto`
-- 크기: `.text` 31776 + `.data` 158 = **31934 B**
-- Optiboot 한도는 32256 B다. 남는 공간은 322 B다.
-- `manifest`의 30720 B 한도보다는 크다. 0.1.9 빌드는 core 1.8.6이었다.
+- avr-gcc 7.3.0 (Arduino AVR core 1.8.8, `eightanaloginputs`), `-Os -flto`, core는 `core.a` 아카이브로 링크
+- 크기: `.text` 30442 + `.data` 144 = **30586 B** (0.1.9 이미지는 30632 B)
+- **앱 한도는 30720 B다.** 이 Nano의 부트 섹션 퓨즈가 2 KB라서 0x7800부터는 쓸 수 없다
+  (Optiboot 코드 자체는 0x7E00에 있지만 32256 B까지 쓸 수 있는 게 아니다). 남는 공간은 134 B다.
+- 줄인 방법(동작은 그대로):
+  - `Hal`의 소멸자를 protected·비가상으로 바꿨다. 가상 소멸자가 `operator delete` → avr-libc `malloc/free`(약 590 B)를 끌고 왔다.
+  - core 오브젝트를 하나씩 링크하지 않고 아카이브로 링크한다(Arduino IDE와 같다). 안 쓰는 `tone`, `IPAddress` 등이 빠진다.
+- 첫 빌드(31934 B)는 한도를 넘어 굽기 검증이 0x7800에서 실패했다. 굽기 전에 크기를 꼭 확인한다.
+
+## 굽기
+
+Pi에서 Nano로 가는 RESET 배선이 없어서 Pi(`/dev/serial0`)로는 손으로 RESET 타이밍을 맞춰야 하고 잘 안 된다.
+Nano를 PC USB에 꽂고 Arduino IDE의 avrdude로 굽는 쪽이 확실하다(자동 리셋).
+
+```
+avrdude -C <avrdude.conf> -p atmega328p -c arduino -P COMx -b 115200 -D -U flash:w:CellGuardNano_Runtime_0.2.0.hex:i
+```
 
 ## 검증 (호스트 시뮬레이터, Pi)
 

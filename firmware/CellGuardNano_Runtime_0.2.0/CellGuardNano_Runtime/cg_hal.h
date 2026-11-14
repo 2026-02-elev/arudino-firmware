@@ -22,8 +22,12 @@ namespace cg {
 typedef const char* PStr;
 
 class Hal {
+ protected:
+  // Never deleted through Hal*. A virtual destructor would pull operator delete
+  // and avr-libc malloc/free (~590 B of flash) into the image.
+  ~Hal() {}
+
  public:
-  virtual ~Hal() {}
   virtual uint32_t millis() = 0;
   virtual void pinWrite(uint8_t pin, uint8_t level) = 0;
   virtual void pwmWrite(uint8_t pin, uint8_t duty) = 0;
